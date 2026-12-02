@@ -2,24 +2,45 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import Connection, create_engine
+from sqlalchemy.orm import Session
 
 from macrotrack.database import engine, get_session
 from macrotrack.main import app
 
 test_engine = create_engine(engine.url.set(database="macrotrack_test"))
 
-TestSessionFactory = sessionmaker(bind=test_engine)
+
+@pytest.fixture
+def db_connection() -> Iterator[Connection]:
+    with test_engine.connect() as connection:
+        transaction = connection.begin()
+
+        try:
+            yield connection
+        finally:
+            transaction.rollback()
 
 
-def get_test_session() -> Iterator[Session]:
-    with TestSessionFactory() as session:
+@pytest.fixture
+def db_session(db_connection: Connection) -> Iterator[Session]:
+    with Session(
+        bind=db_connection,
+        join_transaction_mode="create_savepoint",
+    ) as session:
         yield session
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
+def client(db_connection: Connection) -> Iterator[TestClient]:
+
+    def get_test_session() -> Iterator[Session]:
+        with Session(
+            bind=db_connection,
+            join_transaction_mode="create_savepoint",
+        ) as session:
+            yield session
+
     app.dependency_overrides[get_session] = get_test_session
 
     try:
