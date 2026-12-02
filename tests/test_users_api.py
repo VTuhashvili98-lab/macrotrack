@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from macrotrack.models.user import User
@@ -63,3 +64,21 @@ def test_create_user_case_insensitive_username(client: TestClient) -> None:
     assert response_2.json() == {
         "detail": "Username already taken"
     }
+
+
+def test_create_user_invalid_password(
+    client: TestClient,
+    db_session: Session
+) -> None:
+    response = client.post(
+        "/users",
+        json={"username": "Valeriy", "password": "1234567"}
+    )
+
+    assert response.status_code == 422
+
+    user = db_session.scalar(
+        select(User).where(User.username == "Valeriy")
+    )
+
+    assert user is None
