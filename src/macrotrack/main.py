@@ -10,7 +10,7 @@ from macrotrack.database import get_session
 from macrotrack.models.product import Product
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
 
-ProductId = Annotated[int, Path(ge=1, le=2_124_483_647)]
+ProductId = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
 app = FastAPI()
 
