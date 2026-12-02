@@ -8,7 +8,10 @@ from sqlalchemy.orm import Session
 from macrotrack.auth import require_admin
 from macrotrack.database import get_session
 from macrotrack.models.product import Product
+from macrotrack.models.user import User
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
+from macrotrack.schemas.user import UserCreate, UserRead
+from macrotrack.services.users import UsernameAlreadyExistsError, register_user
 
 ProductId = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
@@ -150,3 +153,26 @@ def delete_product(
 
     session.delete(product)
     session.commit()
+
+
+@app.post(
+    "/users",
+    response_model=UserRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_user(
+    user_data: UserCreate,
+    session: Annotated[
+        Session,
+        Depends(get_session),
+    ],
+) -> User:
+
+    try:
+        user = register_user(session=session, user_data=user_data)
+        return user
+    except UsernameAlreadyExistsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username already taken",
+        ) from exc
