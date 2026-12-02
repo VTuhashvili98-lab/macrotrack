@@ -61,24 +61,29 @@ def test_create_user_case_insensitive_username(client: TestClient) -> None:
     )
 
     assert response_2.status_code == 409
-    assert response_2.json() == {
-        "detail": "Username already taken"
-    }
+    assert response_2.json() == {"detail": "Username already taken"}
 
 
-def test_create_user_invalid_password(
-    client: TestClient,
-    db_session: Session
-) -> None:
+def test_create_user_invalid_password(client: TestClient, db_session: Session) -> None:
     response = client.post(
-        "/users",
-        json={"username": "Valeriy", "password": "1234567"}
+        "/users", json={"username": "Valeriy", "password": "1234567"}
     )
 
     assert response.status_code == 422
 
-    user = db_session.scalar(
-        select(User).where(User.username == "Valeriy")
-    )
+    user = db_session.scalar(select(User).where(User.username == "Valeriy"))
 
     assert user is None
+
+
+def test_create_user_invalid_username(client: TestClient) -> None:
+    response = client.post(
+        "/users",
+        json={
+            "username": "Alex@123",
+            "password": "12345678",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "detail" in response.json()
