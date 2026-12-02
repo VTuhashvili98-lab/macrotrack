@@ -5,8 +5,9 @@
 The project is designed to help users monitor their daily calorie intake and macronutrients: protein, fat, and
 carbohydrates.
 
-MacroTrack is currently under active development. The first implemented module is a product catalog that stores
-nutritional information per 100 grams of food.
+MacroTrack is currently under active development. The implemented modules include a product catalog that stores
+nutritional information per 100 grams of food and a public user registration endpoint. User login, personal nutrition
+goals, and food diary features are not yet available.
 
 The project also serves as a practical backend development portfolio project, focusing on API design, relational
 databases, database migrations, automated testing, and continuous integration.
@@ -26,6 +27,7 @@ databases, database migrations, automated testing, and continuous integration.
 | pytest         | Automated testing                             |
 | Ruff           | Code linting                                  |
 | GitHub Actions | Continuous integration                        |
+| pwdlib / Argon2 | Password hashing                              |
 
 ## Features
 
@@ -43,6 +45,15 @@ databases, database migrations, automated testing, and continuous integration.
 - Enforce unique product names.
 - Validate nutritional values and product identifiers.
 
+**User Registration**
+
+- Register users through `POST /users` without an administrator API key.
+- Validate usernames (3–30 ASCII letters, digits, or underscores) and passwords (8–128 characters).
+- Enforce case-insensitive username uniqueness while preserving the submitted capitalization.
+- Hash passwords with Argon2 through `pwdlib`; store only the password hash.
+- Return only user `id` and `username`, never passwords or password hashes.
+- Respond with `201 Created` on success, `409 Conflict` for a taken username, and `422` for invalid input.
+
 **Administrator Authorization**
 
 - Protect product creation, modification, and deletion.
@@ -58,13 +69,14 @@ databases, database migrations, automated testing, and continuous integration.
 **Code Quality and Testing**
 
 - Automated tests with pytest and FastAPI TestClient.
-- A separate PostgreSQL database for testing.
+- A separate PostgreSQL database for testing with per-test transaction rollback and SQLAlchemy savepoints.
+- Tests for registration service logic, HTTP responses, password hashing, and schema validation.
 - Ruff linting.
 - GitHub Actions CI for Pull Requests targeting `main`.
 
 ### Planned
 
-- User registration and authentication.
+- User login, credential verification, and token-based authentication.
 - Personal nutrition goals.
 - Daily food diary.
 - Meals and food entries.
@@ -72,7 +84,7 @@ databases, database migrations, automated testing, and continuous integration.
 - Daily nutritional progress tracking.
 - Product submission requests with administrator review.
 
-These features are planned and are not part of the current API.
+These features are planned and are not part of the current API; only account registration is currently implemented.
 
 ## Project Structure
 
@@ -85,13 +97,25 @@ macrotrack/
 ├── src/
 │   └── macrotrack/
 │       ├── models/
+│       │   ├── base.py
+│       │   ├── product.py
+│       │   └── user.py
 │       ├── schemas/
+│       │   ├── product.py
+│       │   └── user.py
+│       ├── services/
+│       │   └── users.py
 │       ├── auth.py
 │       ├── database.py
-│       └── main.py
+│       ├── main.py
+│       └── security.py
 ├── tests/
 │   ├── conftest.py
-│   └── test_product.py
+│   ├── test_product.py
+│   ├── test_security.py
+│   ├── test_users_api.py
+│   ├── test_users_schema.py
+│   └── test_users_service.py
 ├── .gitignore
 ├── .python-version
 ├── alembic.ini
@@ -290,6 +314,49 @@ GET /products
 
 The example represents possible response data. Actual results depend on the contents of the database.
 
+### User Registration
+
+| Method | Endpoint | Description | Access |
+|--------|----------|-------------|--------|
+| POST   | `/users` | Register a new user | Public |
+
+**Request**
+
+```http
+POST /users
+Content-Type: application/json
+```
+
+```json
+{
+  "username": "Alex123",
+  "password": "example-password-123"
+}
+```
+
+**Successful response — `201 Created`**
+
+```json
+{
+  "id": 1,
+  "username": "Alex123"
+}
+```
+
+The response contains only `id` and `username`. The password is hashed using Argon2 before it is stored in
+PostgreSQL, and neither the original password nor `password_hash` is returned.
+
+**Validation and error responses**
+
+- `username`: 3–30 characters, limited to ASCII letters (`A-Z`, `a-z`), numbers (`0-9`), and `_`.
+- `password`: 8–128 characters.
+- Usernames are unique case-insensitively: `Alex123` and `alex123` cannot both be registered.
+- `409 Conflict`: the username is already taken; response body is `{"detail": "Username already taken"}`.
+- `422 Unprocessable Content`: invalid request data, with validation details returned by FastAPI.
+
+Registration creates an account but does **not** log the user in or issue access/refresh tokens. Login and
+user authentication are planned for a later phase.
+
 ## Authentication
 
 Product creation, updates, and deletion require an administrator API key.
@@ -306,8 +373,9 @@ Requests without valid administrator credentials receive HTTP `401 Unauthorized`
 
 Public GET endpoints do not require authentication.
 
-This is a simple administrator authentication mechanism for the current MVP. User accounts and role-based authorization
-are planned for future development.
+This is a simple administrator authentication mechanism for the current MVP. It is separate from public user
+registration; registered users cannot yet log in or access authenticated user-specific features.
+User login and role-based authorization are planned for future development.
 
 ## Testing
 
@@ -341,16 +409,21 @@ This applies the schema migrations to the test database instead of the main appl
 uv run --env-file .env pytest -v tests/
 ```
 
-The existing tests cover basic API behavior, including:
+The test suite covers:
 
-- Administrator authentication requirements.
-- Retrieving the product collection.
-- Handling nonexistent products.
-- Rejecting invalid or out-of-range product identifiers.
+- Administrator authentication requirements and basic product read endpoints.
+- Nonexistent products and invalid or out-of-range product identifiers.
+- Password hashing and verification.
+- User registration service behavior, including duplicate and case-insensitive usernames.
+- Pydantic password-length boundaries (8–128 characters).
+- User registration HTTP responses (`201` and `409`) and checks that passwords are absent from responses.
 
-The test configuration overrides FastAPI's database dependency to use `macrotrack_test`.
+The test configuration overrides FastAPI's database dependency to use `macrotrack_test`. Each test uses a
+transaction-scoped database connection and SQLAlchemy sessions with `join_transaction_mode="create_savepoint"`.
+The outer transaction is rolled back after each test, isolating the test's database changes even when application
+code calls `session.commit()`.
 
-Full CRUD integration tests and automatic test-data isolation are planned for future improvements.
+Expanded product CRUD integration tests and additional invalid-input API tests remain future improvements.
 
 ### 4. Run Ruff
 
@@ -421,8 +494,10 @@ This approach helps keep the main branch organized and makes changes easier to r
 
 **Phase 2 — User and Nutrition Management**
 
-- [ ] User accounts
-- [ ] Authentication and authorization
+- [x] User model, registration service, and `POST /users` endpoint
+- [x] Password hashing and registration validation
+- [ ] User login and token-based authentication
+- [ ] User-specific authorization
 - [ ] Personal calorie and macronutrient goals
 
 **Phase 3 — Food Diary**
@@ -436,7 +511,8 @@ This approach helps keep the main branch organized and makes changes easier to r
 
 - [ ] Product submission and administrator approval
 - [ ] Product search and filtering
-- [ ] Improved test isolation and coverage
+- [x] Transaction-based database test isolation
+- [ ] Expanded test coverage
 - [ ] Additional documentation
 - [ ] Deployment
 
@@ -444,9 +520,8 @@ This approach helps keep the main branch organized and makes changes easier to r
 
 **Status: Active development — MVP**
 
-The product catalog API and CI pipeline are implemented.
-
-The user-facing nutrition tracking functionality is currently under development and is not yet available.
+The product catalog API, user registration endpoint, and CI pipeline are implemented on the active development branch.
+User login and the user-facing nutrition tracking functionality are not yet available.
 
 ## Author
 
