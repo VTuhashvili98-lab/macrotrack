@@ -15,3 +15,8 @@ class UserRead(BaseModel):
 
     id: int
     username: str
+
+
+class UserLogin(BaseModel):
+    username: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=1, max_length=1024)
