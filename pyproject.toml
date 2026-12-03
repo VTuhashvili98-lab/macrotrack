@@ -13,6 +13,7 @@ dependencies = [
     "psycopg[binary]>=3.3.9",
     "pwdlib[argon2]>=0.4.2",
     "pydantic>=2.14.3",
+    "pyjwt>=2.15.1",
     "sqlalchemy>=2.1.8",
 ]
 
