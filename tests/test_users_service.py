@@ -116,3 +116,25 @@ def test_authenticate_user_not_found(db_session: Session) -> None:
     )
 
     assert user is None
+
+
+def test_authenticate_user_case_insensitive_username(
+    db_session: Session,
+) -> None:
+    user = register_user(
+        db_session,
+        UserCreate(
+            username="Alex123",
+            password="Password123",
+        ),
+    )
+
+    authorized_user = authenticate_user(
+        db_session,
+        username="alex123",
+        password="Password123",
+    )
+
+    assert authorized_user is not None
+    assert authorized_user.id == user.id
+    assert authorized_user.username == "Alex123"
