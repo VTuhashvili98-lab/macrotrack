@@ -54,7 +54,13 @@ def test_get_product_invalid_id(client: TestClient) -> None:
     assert response.status_code == 422
 
 
+def test_get_product_max_valid_id(client: TestClient) -> None:
+    response = client.get("/products/2147483647")
+
+    assert response.status_code == 404
+
+
 def test_get_product_id_out_of_range(client: TestClient) -> None:
-    response = client.get("/products/99999999999")
+    response = client.get("/products/2147483648")
 
     assert response.status_code == 422
