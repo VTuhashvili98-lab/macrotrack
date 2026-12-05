@@ -5,7 +5,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from macrotrack.auth import require_admin
+from macrotrack.auth import get_current_user, require_admin
 from macrotrack.database import get_session
 from macrotrack.models.product import Product
 from macrotrack.models.user import User
@@ -26,7 +26,7 @@ app = FastAPI()
 
 @app.get("/health")
 def health_check(
-        session: Annotated[Session, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session)],
 ) -> dict[str, str]:
     session.execute(text("SELECT 1"))
     return {"status": "ok"}
@@ -34,15 +34,15 @@ def health_check(
 
 @app.get("/products", response_model=list[ProductRead])
 def get_products(
-        session: Annotated[Session, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session)],
 ) -> list[Product]:
     return list(session.scalars(select(Product)).all())
 
 
 @app.get("/products/{product_id}", response_model=ProductRead)
 def get_product(
-        product_id: ProductId,
-        session: Annotated[Session, Depends(get_session)],
+    product_id: ProductId,
+    session: Annotated[Session, Depends(get_session)],
 ) -> Product:
     product = session.get(Product, product_id)
 
@@ -62,8 +62,8 @@ def get_product(
     dependencies=[Depends(require_admin)],
 )
 def create_product(
-        data: ProductCreate,
-        session: Annotated[Session, Depends(get_session)],
+    data: ProductCreate,
+    session: Annotated[Session, Depends(get_session)],
 ) -> Product:
     product = Product(**data.model_dump())
 
@@ -99,9 +99,9 @@ def create_product(
     dependencies=[Depends(require_admin)],
 )
 def update_product(
-        product_id: ProductId,
-        data: ProductUpdate,
-        session: Annotated[Session, Depends(get_session)],
+    product_id: ProductId,
+    data: ProductUpdate,
+    session: Annotated[Session, Depends(get_session)],
 ) -> Product:
     product = session.get(Product, product_id)
 
@@ -146,8 +146,8 @@ def update_product(
     dependencies=[Depends(require_admin)],
 )
 def delete_product(
-        product_id: ProductId,
-        session: Annotated[Session, Depends(get_session)],
+    product_id: ProductId,
+    session: Annotated[Session, Depends(get_session)],
 ) -> None:
     product = session.get(Product, product_id)
 
@@ -167,11 +167,11 @@ def delete_product(
     status_code=status.HTTP_201_CREATED,
 )
 def create_user(
-        user_data: UserCreate,
-        session: Annotated[
-            Session,
-            Depends(get_session),
-        ],
+    user_data: UserCreate,
+    session: Annotated[
+        Session,
+        Depends(get_session),
+    ],
 ) -> User:
     try:
         user = register_user(session=session, user_data=user_data)
@@ -185,8 +185,8 @@ def create_user(
 
 @app.post("/auth/login", response_model=TokenResponse)
 def login(
-        user_data: UserLogin,
-        session: Annotated[Session, Depends(get_session)],
+    user_data: UserLogin,
+    session: Annotated[Session, Depends(get_session)],
 ) -> TokenResponse:
     user = authenticate_user(
         session=session,
@@ -204,3 +204,8 @@ def login(
     token = create_access_token(user.id)
 
     return TokenResponse(access_token=token)
+
+
+@app.get("/users/me", response_model=UserRead)
+def get_me(user: Annotated[User, Depends(get_current_user)]) -> User:
+    return user
