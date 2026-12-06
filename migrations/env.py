@@ -7,8 +7,8 @@ from macrotrack.models.base import Base
 
 # Import Product to register its table in Base.metadata.
 from macrotrack.models.product import Product  # noqa: F401
-from macrotrack.models.user import User  # noqa: F401
 from macrotrack.models.token import RefreshToken  # noqa: F401
+from macrotrack.models.user import User  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

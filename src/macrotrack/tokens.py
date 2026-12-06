@@ -1,5 +1,7 @@
 import os
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from secrets import token_urlsafe
 
 import jwt
 
@@ -49,3 +51,11 @@ def decode_access_token(token: str) -> int | None:
         return None
 
     return user_id
+
+
+def generate_refresh_token() -> str:
+    return token_urlsafe(32)
+
+
+def hash_refresh_token(token: str) -> str:
+    return sha256(token.encode()).hexdigest()

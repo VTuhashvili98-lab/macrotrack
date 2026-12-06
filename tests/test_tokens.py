@@ -1,3 +1,4 @@
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -10,6 +11,8 @@ from macrotrack.tokens import (
     JWT_SECRET_KEY,
     create_access_token,
     decode_access_token,
+    generate_refresh_token,
+    hash_refresh_token,
 )
 
 
@@ -137,3 +140,39 @@ def test_decode_access_token_non_positive_subject(
     )
 
     assert decode_access_token(token) is None
+
+
+def test_generate_refresh_token() -> None:
+    refresh_token = generate_refresh_token()
+
+    assert isinstance(refresh_token, str)
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", refresh_token) is not None
+
+
+def test_generate_refresh_token_uniqueness() -> None:
+    token_1 = generate_refresh_token()
+    token_2 = generate_refresh_token()
+
+    assert token_1 != token_2
+
+
+def test_hash_refresh_token() -> None:
+    token = "hello"
+    expected_hash = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+
+    assert hash_refresh_token(token) == expected_hash
+
+
+def test_hash_refresh_token_deterministic() -> None:
+    refresh_token = generate_refresh_token()
+    hash_refresh_1 = hash_refresh_token(refresh_token)
+    hash_refresh_2 = hash_refresh_token(refresh_token)
+
+    assert hash_refresh_1 == hash_refresh_2
+
+
+def test_hash_refresh_token_different_tokens() -> None:
+    hash_1 = hash_refresh_token("hello")
+    hash_2 = hash_refresh_token("bye")
+
+    assert hash_1 != hash_2
