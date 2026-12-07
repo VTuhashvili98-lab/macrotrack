@@ -3,42 +3,63 @@ from secrets import token_hex
 
 import jwt
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
+from macrotrack.models.token import RefreshToken
 from macrotrack.models.user import User
 from macrotrack.tokens import (
     JWT_ALGORITHM,
     JWT_SECRET_KEY,
     create_access_token,
     decode_access_token,
+    hash_refresh_token,
 )
 
 
-def test_login_success(client: TestClient) -> None:
+def test_login_success(
+    client: TestClient,
+    db_session: Session,
+) -> None:
     user_data = {
         "username": "Valeriy",
         "password": "12345678",
     }
 
-    create_response = client.post(url="/users", json=user_data)
+    register_response = client.post("/users", json=user_data)
 
-    assert create_response.status_code == 201
-    create_user_id = create_response.json()["id"]
+    assert register_response.status_code == 201
 
-    auth_response = client.post(url="/auth/login", json=user_data)
+    user_id = register_response.json()["id"]
 
-    assert auth_response.status_code == 200
-    auth_response_data = auth_response.json()
+    response = client.post("/auth/login", json=user_data)
 
-    assert "access_token" in auth_response_data
-    assert isinstance(auth_response_data["access_token"], str)
-    assert auth_response_data["access_token"] != ""
-    assert auth_response_data["token_type"] == "bearer"
+    assert response.status_code == 200
 
-    token = auth_response_data["access_token"]
+    data = response.json()
 
-    assert decode_access_token(token) == create_user_id
+    access_token = data["access_token"]
+    refresh_token = data["refresh_token"]
+
+    assert isinstance(access_token, str)
+    assert access_token
+    assert data["token_type"] == "bearer"
+    assert decode_access_token(access_token) == user_id
+
+    assert isinstance(refresh_token, str)
+    assert refresh_token
+
+    token_hash = hash_refresh_token(refresh_token)
+
+    stored_token = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    )
+
+    assert stored_token is not None
+    assert stored_token.user_id == user_id
+    assert stored_token.token_hash == token_hash
+    assert stored_token.revoked_at is None
 
 
 def test_login_wrong_password(client: TestClient) -> None:
@@ -330,3 +351,32 @@ def test_get_me_with_invalid_auth_scheme(
     assert response.status_code == 401
     assert response.json()["detail"] == "Invalid authentication credentials"
     assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+def test_login_failure_does_not_issue_refresh_token(
+    client: TestClient,
+    db_session: Session,
+    registered_user_id: int,
+) -> None:
+    response = client.post(
+        "/auth/login",
+        json={
+            "username": "Valeriy",
+            "password": "wrong_password",
+        },
+    )
+
+    assert response.status_code == 401
+
+    data = response.json()
+
+    assert "access_token" not in data
+    assert "refresh_token" not in data
+
+    stored_token = db_session.scalar(
+        select(RefreshToken).where(
+            RefreshToken.user_id == registered_user_id
+        )
+    )
+
+    assert stored_token is None

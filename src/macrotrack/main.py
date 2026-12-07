@@ -12,6 +12,7 @@ from macrotrack.models.user import User
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
 from macrotrack.schemas.token import TokenResponse
 from macrotrack.schemas.user import UserCreate, UserLogin, UserRead
+from macrotrack.services.tokens import issue_refresh_token
 from macrotrack.services.users import (
     UsernameAlreadyExistsError,
     authenticate_user,
@@ -201,9 +202,12 @@ def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    token = create_access_token(user.id)
+    access_token = create_access_token(user.id)
+    refresh_token = issue_refresh_token(session, user.id)
 
-    return TokenResponse(access_token=token)
+    session.commit()
+
+    return TokenResponse(access_token=access_token, refresh_token=refresh_token)
 
 
 @app.get("/users/me", response_model=UserRead)
