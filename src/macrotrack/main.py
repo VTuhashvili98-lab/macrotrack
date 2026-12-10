@@ -1,18 +1,24 @@
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path, status
+from fastapi import Depends, FastAPI, HTTPException, Path, Response, status
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from macrotrack.auth import get_current_user, require_admin
+from macrotrack.auth import (
+    get_current_user,
+    get_refresh_token_from_cookie,
+    require_admin,
+    require_csrf_header,
+    set_refresh_cookie,
+)
 from macrotrack.database import get_session
 from macrotrack.models.product import Product
 from macrotrack.models.user import User
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
 from macrotrack.schemas.token import TokenResponse
 from macrotrack.schemas.user import UserCreate, UserLogin, UserRead
-from macrotrack.services.tokens import issue_refresh_token
+from macrotrack.services.tokens import issue_refresh_token, rotate_refresh_token
 from macrotrack.services.users import (
     UsernameAlreadyExistsError,
     authenticate_user,
@@ -184,9 +190,14 @@ def create_user(
         ) from exc
 
 
-@app.post("/auth/login", response_model=TokenResponse)
+@app.post(
+    "/auth/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(require_csrf_header)],
+)
 def login(
     user_data: UserLogin,
+    response: Response,
     session: Annotated[Session, Depends(get_session)],
 ) -> TokenResponse:
     user = authenticate_user(
@@ -207,7 +218,36 @@ def login(
 
     session.commit()
 
-    return TokenResponse(access_token=access_token, refresh_token=refresh_token)
+    set_refresh_cookie(response, refresh_token)
+
+    return TokenResponse(access_token=access_token)
+
+
+@app.post(
+    "/auth/refresh",
+    response_model=TokenResponse,
+    dependencies=[Depends(require_csrf_header)],
+)
+def refresh(
+    response: Response,
+    session: Annotated[Session, Depends(get_session)],
+    refresh_token: Annotated[str, Depends(get_refresh_token_from_cookie)],
+) -> TokenResponse:
+    tokens = rotate_refresh_token(session, refresh_token)
+
+    if tokens is None:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token",
+        )
+
+    access_token, new_refresh_token = tokens
+
+    session.commit()
+    set_refresh_cookie(response, new_refresh_token)
+
+    return TokenResponse(access_token=access_token)
 
 
 @app.get("/users/me", response_model=UserRead)

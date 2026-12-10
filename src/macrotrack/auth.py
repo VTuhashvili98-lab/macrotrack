@@ -1,14 +1,15 @@
 import os
+import re
 from secrets import compare_digest
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from macrotrack.database import get_session
 from macrotrack.models.user import User
-from macrotrack.tokens import decode_access_token
+from macrotrack.tokens import REFRESH_TOKEN_EXPIRE_DAYS, decode_access_token
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -54,3 +55,36 @@ def get_current_user(
         raise credentials_exception
 
     return user
+
+
+def require_csrf_header(request: Request) -> None:
+    if request.headers.get("X-CSRF-Protection") != "1":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing or invalid CSRF protection header",
+        )
+
+
+def set_refresh_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key="refresh_token",
+        value=token,
+        httponly=True,
+        secure=os.getenv("REFRESH_COOKIE_SECURE", "true").lower() != "false",
+        samesite="lax",
+        max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+        path="/auth",
+    )
+    response.headers["Cache-Control"] = "no-store"
+
+
+def get_refresh_token_from_cookie(
+    refresh_token: Annotated[str | None, Cookie()] = None,
+) -> str:
+    if refresh_token is None or re.fullmatch(r"[A-Za-z0-9_-]{43}", refresh_token) is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token",
+        )
+
+    return refresh_token

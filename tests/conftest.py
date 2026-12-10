@@ -32,7 +32,11 @@ def db_session(db_connection: Connection) -> Iterator[Session]:
 
 
 @pytest.fixture
-def client(db_connection: Connection) -> Iterator[TestClient]:
+def client(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[TestClient]:
+    monkeypatch.setenv("REFRESH_COOKIE_SECURE", "true")
 
     def get_test_session() -> Iterator[Session]:
         with Session(
@@ -44,7 +48,7 @@ def client(db_connection: Connection) -> Iterator[TestClient]:
     app.dependency_overrides[get_session] = get_test_session
 
     try:
-        with TestClient(app) as test_client:
+        with TestClient(app, base_url="https://testserver") as test_client:
             yield test_client
     finally:
         app.dependency_overrides.pop(get_session, None)

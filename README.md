@@ -6,8 +6,8 @@ The project is designed to help users monitor their daily calorie intake and mac
 carbohydrates.
 
 MacroTrack is currently under active development. The implemented modules include a product catalog that stores
-nutritional information per 100 grams of food and a public user registration endpoint. User login, personal nutrition
-goals, and food diary features are not yet available.
+nutritional information per 100 grams of food, user registration, and token-based authentication.
+Personal nutrition goals and food diary features are not yet available.
 
 The project also serves as a practical backend development portfolio project, focusing on API design, relational
 databases, database migrations, automated testing, and continuous integration.
@@ -76,7 +76,7 @@ databases, database migrations, automated testing, and continuous integration.
 
 ### Planned
 
-- User login, credential verification, and token-based authentication.
+- Logout and refresh-token session management.
 - Personal nutrition goals.
 - Daily food diary.
 - Meals and food entries.
@@ -84,7 +84,7 @@ databases, database migrations, automated testing, and continuous integration.
 - Daily nutritional progress tracking.
 - Product submission requests with administrator review.
 
-These features are planned and are not part of the current API; only account registration is currently implemented.
+These features are planned and are not part of the current API.
 
 ## Project Structure
 
@@ -168,9 +168,10 @@ POSTGRES_USER=macrotrack
 POSTGRES_PASSWORD=change_me_locally
 POSTGRES_DB=macrotrack
 ADMIN_API_KEY=replace_with_a_long_random_secret
+JWT_SECRET_KEY=replace_with_a_random_secret_of_at_least_32_bytes
 ```
 
-Replace the example credentials and API key with your own local values.
+Replace the example credentials and keys with your own local values. Generate a strong JWT signing secret (for example, with `openssl rand -hex 32`).
 
 The `.env` file is excluded from version control and must not be committed to Git.
 
@@ -354,8 +355,7 @@ PostgreSQL, and neither the original password nor `password_hash` is returned.
 - `409 Conflict`: the username is already taken; response body is `{"detail": "Username already taken"}`.
 - `422 Unprocessable Content`: invalid request data, with validation details returned by FastAPI.
 
-Registration creates an account but does **not** log the user in or issue access/refresh tokens. Login and
-user authentication are planned for a later phase.
+Registration creates an account but does **not** log the user in or issue access/refresh tokens.
 
 ## Authentication
 
@@ -373,9 +373,34 @@ Requests without valid administrator credentials receive HTTP `401 Unauthorized`
 
 Public GET endpoints do not require authentication.
 
-This is a simple administrator authentication mechanism for the current MVP. It is separate from public user
-registration; registered users cannot yet log in or access authenticated user-specific features.
-User login and role-based authorization are planned for future development.
+This is a separate administrator authentication mechanism for the current MVP.
+
+### User authentication
+
+| Method | Endpoint | Credentials |
+|---|---|---|
+| POST | `/auth/login` | JSON username/password and `X-CSRF-Protection: 1` |
+| POST | `/auth/refresh` | Refresh cookie and `X-CSRF-Protection: 1` |
+| GET | `/users/me` | `Authorization: Bearer ACCESS_TOKEN` |
+
+Login and refresh return a JSON object with `access_token` and `token_type` only. The refresh token is delivered
+through a host-only `Set-Cookie` header with `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/auth` and
+a 30-day lifetime. The database stores only its SHA-256 hash. Each successful refresh revokes the old token and
+issues a new one in a single transaction. Access tokens expire after 15 minutes; refresh expiry slides by 30 days
+on each successful rotation. Responses containing tokens have `Cache-Control: no-store`.
+
+The browser stores and attaches the cookie automatically. A frontend should keep the access token in memory,
+send it in the Authorization header, and coordinate refresh calls so only one is in flight at a time. Refresh
+requests have no JSON body. Both login and refresh require the custom header `X-CSRF-Protection: 1` to prevent
+simple cross-origin requests. This assumes a same-origin frontend, or a strict trusted-origin CORS allowlist if
+cross-origin access is added later. Never enable credentialed CORS for untrusted origins. HttpOnly does not prevent
+malicious same-origin scripts from making authenticated requests.
+
+For production use HTTPS and keep `REFRESH_COOKIE_SECURE` at its secure default. Only for local HTTP development,
+set `REFRESH_COOKIE_SECURE=false` in your local .env if your browser or HTTP client does not accept Secure cookies
+over loopback HTTP. Automated integration tests use HTTPS URLs. Do not disable Secure in production.
+
+Logout, absolute session expiry, and refresh-token family reuse detection are not yet implemented.
 
 ## Testing
 
@@ -496,8 +521,9 @@ This approach helps keep the main branch organized and makes changes easier to r
 
 - [x] User model, registration service, and `POST /users` endpoint
 - [x] Password hashing and registration validation
-- [ ] User login and token-based authentication
-- [ ] User-specific authorization
+- [x] User login and token-based authentication
+- [x] Authenticated user profile endpoint
+- [ ] User-specific nutrition authorization
 - [ ] Personal calorie and macronutrient goals
 
 **Phase 3 — Food Diary**
@@ -520,8 +546,8 @@ This approach helps keep the main branch organized and makes changes easier to r
 
 **Status: Active development — MVP**
 
-The product catalog API, user registration endpoint, and CI pipeline are implemented on the active development branch.
-User login and the user-facing nutrition tracking functionality are not yet available.
+The product catalog API, user registration, token-based authentication, and CI pipeline are implemented on the active
+development branch. User-facing nutrition tracking is not yet available.
 
 ## Author
 
