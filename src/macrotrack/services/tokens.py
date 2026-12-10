@@ -66,3 +66,15 @@ def rotate_refresh_token(
     new_refresh_token = issue_refresh_token(session, old_token.user_id)
 
     return new_access_token, new_refresh_token
+
+
+def revoke_refresh_token(
+    session: Session,
+    token: str,
+) -> None:
+    refresh_token = get_refresh_token_for_update(session, token)
+
+    if refresh_token is None or not is_refresh_token_valid(refresh_token):
+        return
+
+    refresh_token.revoked_at = datetime.now(timezone.utc)
