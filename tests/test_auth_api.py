@@ -35,9 +35,11 @@ def test_login_success(
 
     user_id = register_response.json()["id"]
 
-    response = client.post("/auth/login",
+    response = client.post(
+        "/auth/login",
         headers=CSRF_HEADERS,
-        json=user_data)
+        json=user_data,
+    )
 
     assert response.status_code == 200
 

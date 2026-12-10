@@ -3,7 +3,7 @@ import re
 from secrets import compare_digest
 from typing import Annotated
 
-from fastapi import Cookie, Depends, HTTPException, Request, Response, status
+from fastapi import Cookie, Depends, Header, HTTPException, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -57,8 +57,10 @@ def get_current_user(
     return user
 
 
-def require_csrf_header(request: Request) -> None:
-    if request.headers.get("X-CSRF-Protection") != "1":
+def require_csrf_header(
+    x_csrf_protection: Annotated[str | None, Header()] = None,
+) -> None:
+    if x_csrf_protection != "1":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Missing or invalid CSRF protection header",
