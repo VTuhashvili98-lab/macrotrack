@@ -400,9 +400,7 @@ def test_login_failure_does_not_issue_refresh_token(
     assert "Set-Cookie" not in response.headers
 
     stored_token = db_session.scalar(
-        select(RefreshToken).where(
-            RefreshToken.user_id == registered_user_id
-        )
+        select(RefreshToken).where(RefreshToken.user_id == registered_user_id)
     )
 
     assert stored_token is None

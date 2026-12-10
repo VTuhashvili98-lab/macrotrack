@@ -45,9 +45,8 @@ def get_refresh_token_for_update(
 
 
 def is_refresh_token_valid(refresh_token: RefreshToken) -> bool:
-    return (
-        refresh_token.revoked_at is None
-        and refresh_token.expires_at > datetime.now(timezone.utc)
+    return refresh_token.revoked_at is None and refresh_token.expires_at > datetime.now(
+        timezone.utc
     )
 
 

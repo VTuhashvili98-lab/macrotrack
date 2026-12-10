@@ -83,7 +83,10 @@ def set_refresh_cookie(response: Response, token: str) -> None:
 def get_refresh_token_from_cookie(
     refresh_token: Annotated[str | None, Cookie()] = None,
 ) -> str:
-    if refresh_token is None or re.fullmatch(r"[A-Za-z0-9_-]{43}", refresh_token) is None:
+    if (
+        refresh_token is None
+        or re.fullmatch(r"[A-Za-z0-9_-]{43}", refresh_token) is None
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired refresh token",

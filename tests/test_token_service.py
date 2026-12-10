@@ -162,7 +162,9 @@ def test_revoke_expired_refresh_token(
 
 def test_revoke_unknown_refresh_token(db_session: Session) -> None:
     token = generate_refresh_token()
-    stmt = select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(token))
+    stmt = select(RefreshToken).where(
+        RefreshToken.token_hash == hash_refresh_token(token)
+    )
 
     assert db_session.scalar(stmt) is None
 
@@ -178,7 +180,9 @@ def test_revoke_refresh_token_without_commit(
 ) -> None:
     token = issue_refresh_token(db_session, registered_user.id)
     db_session.commit()
-    stmt = select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(token))
+    stmt = select(RefreshToken).where(
+        RefreshToken.token_hash == hash_refresh_token(token)
+    )
 
     revoke_refresh_token(db_session, token)
     db_session.flush()
