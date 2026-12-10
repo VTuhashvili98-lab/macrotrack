@@ -670,9 +670,7 @@ def test_validation_error_does_not_echo_password(client: TestClient) -> None:
 
 def test_registration_validation_does_not_echo_password(client: TestClient) -> None:
     secret = "secret"
-    response = client.post(
-        "/users", json={"username": "Valeriy", "password": secret}
-    )
+    response = client.post("/users", json={"username": "Valeriy", "password": secret})
     assert response.status_code == 422
     assert secret not in response.text
 
