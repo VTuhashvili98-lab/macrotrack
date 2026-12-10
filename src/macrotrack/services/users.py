@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -48,6 +50,9 @@ def authenticate_user(
     username: str,
     password: str,
 ) -> User | None:
+    if re.fullmatch(r"[A-Za-z0-9_]{3,30}", username) is None:
+        return None
+
     user = session.scalar(
         select(User).where(func.lower(User.username) == username.lower())
     )

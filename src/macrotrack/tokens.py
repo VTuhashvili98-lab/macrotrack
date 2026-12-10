@@ -48,7 +48,7 @@ def decode_access_token(token: str) -> int | None:
     except ValueError, TypeError:
         return None
 
-    if user_id <= 0:
+    if not 1 <= user_id <= 2_147_483_647:
         return None
 
     return user_id

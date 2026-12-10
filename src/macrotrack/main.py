@@ -1,12 +1,16 @@
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from macrotrack.auth import (
+    delete_refresh_cookie,
     get_current_user,
+    get_optional_refresh_token_from_cookie,
     get_refresh_token_from_cookie,
     require_admin,
     require_csrf_header,
@@ -18,7 +22,11 @@ from macrotrack.models.user import User
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
 from macrotrack.schemas.token import TokenResponse
 from macrotrack.schemas.user import UserCreate, UserLogin, UserRead
-from macrotrack.services.tokens import issue_refresh_token, rotate_refresh_token
+from macrotrack.services.tokens import (
+    issue_refresh_token,
+    revoke_refresh_token,
+    rotate_refresh_token,
+)
 from macrotrack.services.users import (
     UsernameAlreadyExistsError,
     authenticate_user,
@@ -29,6 +37,23 @@ from macrotrack.tokens import create_access_token
 ProductId = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
 app = FastAPI()
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_validation_error(
+    request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    # Do not reflect raw input or exception context containing credentials.
+    errors = [
+        {"loc": error["loc"], "type": error["type"], "msg": error["msg"]}
+        for error in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": errors},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/health")
@@ -248,6 +273,26 @@ def refresh(
     set_refresh_cookie(response, new_refresh_token)
 
     return TokenResponse(access_token=access_token)
+
+
+@app.post(
+    "/auth/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_csrf_header)],
+)
+def logout(
+    session: Annotated[Session, Depends(get_session)],
+    refresh_token: Annotated[
+        str | None, Depends(get_optional_refresh_token_from_cookie)
+    ],
+) -> Response:
+    if refresh_token is not None:
+        revoke_refresh_token(session, refresh_token)
+        session.commit()
+
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    delete_refresh_cookie(response)
+    return response
 
 
 @app.get("/users/me", response_model=UserRead)

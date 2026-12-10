@@ -126,8 +126,8 @@ def test_decode_access_token_invalid_subject() -> None:
     assert decode_access_token(token) is None
 
 
-@pytest.mark.parametrize("subject", ["0", "-42"])
-def test_decode_access_token_non_positive_subject(
+@pytest.mark.parametrize("subject", ["0", "-42", "2147483648"])
+def test_decode_access_token_out_of_range_subject(
     subject: str,
 ) -> None:
     payload = _make_valid_payload()

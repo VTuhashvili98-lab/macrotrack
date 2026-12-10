@@ -538,3 +538,158 @@ def test_refresh_requires_csrf_header(
 
     # Rejection must not consume the refresh token.
     assert client.post("/auth/refresh", headers=CSRF_HEADERS).status_code == 200
+
+
+def test_logout_success(
+    client: TestClient,
+    db_session: Session,
+    logged_in: str,
+) -> None:
+    response = client.post("/auth/logout", headers=CSRF_HEADERS)
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert response.headers["Cache-Control"] == "no-store"
+    cookie = response.headers["Set-Cookie"].lower()
+    assert "max-age=0" in cookie
+    assert "path=/auth" in cookie
+    assert "httponly" in cookie
+    assert "secure" in cookie
+    assert "samesite=lax" in cookie
+    assert "refresh_token" not in client.cookies
+
+    record = db_session.scalar(
+        select(RefreshToken).where(
+            RefreshToken.token_hash == hash_refresh_token(logged_in)
+        )
+    )
+    assert record is not None
+    assert record.revoked_at is not None
+    db_session.commit()
+
+    replay = client.post(
+        "/auth/refresh",
+        headers={**CSRF_HEADERS, "Cookie": f"refresh_token={logged_in}"},
+    )
+    assert replay.status_code == 401
+
+
+def test_logout_is_idempotent(client: TestClient, logged_in: str) -> None:
+    assert client.post("/auth/logout", headers=CSRF_HEADERS).status_code == 204
+    replay = client.post(
+        "/auth/logout",
+        headers={**CSRF_HEADERS, "Cookie": f"refresh_token={logged_in}"},
+    )
+    assert replay.status_code == 204
+    assert replay.content == b""
+    assert client.post("/auth/logout", headers=CSRF_HEADERS).status_code == 204
+
+
+@pytest.mark.parametrize("token", ["malformed", "A" * 43])
+def test_logout_with_invalid_cookie(client: TestClient, token: str) -> None:
+    response = client.post(
+        "/auth/logout",
+        headers={**CSRF_HEADERS, "Cookie": f"refresh_token={token}"},
+    )
+    assert response.status_code == 204
+    assert response.content == b""
+    assert "max-age=0" in response.headers["Set-Cookie"].lower()
+
+
+def test_logout_without_cookie(client: TestClient) -> None:
+    response = client.post("/auth/logout", headers=CSRF_HEADERS)
+    assert response.status_code == 204
+    assert "max-age=0" in response.headers["Set-Cookie"].lower()
+
+
+def test_logout_with_expired_cookie(
+    client: TestClient,
+    db_session: Session,
+    logged_in: str,
+) -> None:
+    record = db_session.scalar(
+        select(RefreshToken).where(
+            RefreshToken.token_hash == hash_refresh_token(logged_in)
+        )
+    )
+    assert record is not None
+    record.created_at = datetime.now(timezone.utc) - timedelta(days=31)
+    record.expires_at = record.created_at + timedelta(days=30)
+    db_session.commit()
+
+    response = client.post("/auth/logout", headers=CSRF_HEADERS)
+    assert response.status_code == 204
+    assert "refresh_token" not in client.cookies
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-CSRF-Protection": "0"}])
+def test_logout_requires_csrf_header(
+    client: TestClient,
+    logged_in: str,
+    headers: dict[str, str],
+) -> None:
+    response = client.post("/auth/logout", headers=headers)
+    assert response.status_code == 403
+    assert "Set-Cookie" not in response.headers
+    assert client.cookies["refresh_token"] == logged_in
+    assert client.post("/auth/refresh", headers=CSRF_HEADERS).status_code == 200
+
+
+def test_logout_leaves_existing_access_token_valid(
+    client: TestClient,
+    registered_user_id: int,
+) -> None:
+    login = client.post(
+        "/auth/login",
+        headers=CSRF_HEADERS,
+        json={"username": "Valeriy", "password": "12345678"},
+    )
+    assert login.status_code == 200
+    access_token = login.json()["access_token"]
+    assert client.post("/auth/logout", headers=CSRF_HEADERS).status_code == 204
+
+    response = client.get(
+        "/users/me",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    assert response.status_code == 200
+    assert response.json()["id"] == registered_user_id
+
+
+def test_validation_error_does_not_echo_password(client: TestClient) -> None:
+    secret = "private-example-password"
+    response = client.post(
+        "/auth/login",
+        headers=CSRF_HEADERS,
+        json={"password": secret},
+    )
+    assert response.status_code == 422
+    assert secret not in response.text
+    assert all("input" not in error for error in response.json()["detail"])
+
+
+def test_registration_validation_does_not_echo_password(client: TestClient) -> None:
+    secret = "secret"
+    response = client.post(
+        "/users", json={"username": "Valeriy", "password": secret}
+    )
+    assert response.status_code == 422
+    assert secret not in response.text
+
+
+def test_login_with_null_character_in_username(client: TestClient) -> None:
+    response = client.post(
+        "/auth/login",
+        headers=CSRF_HEADERS,
+        json={"username": "abc\x00def", "password": "12345678"},
+    )
+    assert response.status_code == 401
+
+
+def test_admin_rejects_non_ascii_credentials(client: TestClient) -> None:
+    response = client.post(
+        "/products",
+        headers=[(b"authorization", b"Bearer caf\xc3\xa9")],
+        json={"name": "Example", "calories": 10, "protein": 1, "fat": 0, "carbs": 1},
+    )
+    assert response.status_code == 401

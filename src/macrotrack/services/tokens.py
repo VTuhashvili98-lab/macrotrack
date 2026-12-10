@@ -41,6 +41,7 @@ def get_refresh_token_for_update(
         select(RefreshToken)
         .where(RefreshToken.token_hash == hash_refresh_token(token))
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
 

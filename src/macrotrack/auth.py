@@ -19,7 +19,9 @@ def require_admin(
 ) -> None:
     expected_key = os.environ["ADMIN_API_KEY"]
 
-    if credentials is None or not compare_digest(credentials.credentials, expected_key):
+    if credentials is None or not compare_digest(
+        credentials.credentials.encode(), expected_key.encode()
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid administrator credentials",
@@ -67,12 +69,16 @@ def require_csrf_header(
         )
 
 
+def refresh_cookie_secure() -> bool:
+    return os.getenv("REFRESH_COOKIE_SECURE", "true").lower() != "false"
+
+
 def set_refresh_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         key="refresh_token",
         value=token,
         httponly=True,
-        secure=os.getenv("REFRESH_COOKIE_SECURE", "true").lower() != "false",
+        secure=refresh_cookie_secure(),
         samesite="lax",
         max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
         path="/auth",
@@ -80,13 +86,35 @@ def set_refresh_cookie(response: Response, token: str) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
-def get_refresh_token_from_cookie(
+def delete_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key="refresh_token",
+        path="/auth",
+        httponly=True,
+        secure=refresh_cookie_secure(),
+        samesite="lax",
+    )
+    response.headers["Cache-Control"] = "no-store"
+
+
+def get_optional_refresh_token_from_cookie(
     refresh_token: Annotated[str | None, Cookie()] = None,
-) -> str:
+) -> str | None:
     if (
         refresh_token is None
         or re.fullmatch(r"[A-Za-z0-9_-]{43}", refresh_token) is None
     ):
+        return None
+
+    return refresh_token
+
+
+def get_refresh_token_from_cookie(
+    refresh_token: Annotated[
+        str | None, Depends(get_optional_refresh_token_from_cookie)
+    ],
+) -> str:
+    if refresh_token is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired refresh token",

@@ -76,7 +76,7 @@ databases, database migrations, automated testing, and continuous integration.
 
 ### Planned
 
-- Logout and refresh-token session management.
+- Refresh-token family management and absolute session expiry.
 - Personal nutrition goals.
 - Daily food diary.
 - Meals and food entries.
@@ -381,6 +381,7 @@ This is a separate administrator authentication mechanism for the current MVP.
 |---|---|---|
 | POST | `/auth/login` | JSON username/password and `X-CSRF-Protection: 1` |
 | POST | `/auth/refresh` | Refresh cookie and `X-CSRF-Protection: 1` |
+| POST | `/auth/logout` | Optional refresh cookie and `X-CSRF-Protection: 1` |
 | GET | `/users/me` | `Authorization: Bearer ACCESS_TOKEN` |
 
 Login and refresh return a JSON object with `access_token` and `token_type` only. The refresh token is delivered
@@ -391,7 +392,7 @@ on each successful rotation. Responses containing tokens have `Cache-Control: no
 
 The browser stores and attaches the cookie automatically. A frontend should keep the access token in memory,
 send it in the Authorization header, and coordinate refresh calls so only one is in flight at a time. Refresh
-requests have no JSON body. Both login and refresh require the custom header `X-CSRF-Protection: 1` to prevent
+requests have no JSON body. Login, refresh, and logout require the custom header `X-CSRF-Protection: 1` to prevent
 simple cross-origin requests. This assumes a same-origin frontend, or a strict trusted-origin CORS allowlist if
 cross-origin access is added later. Never enable credentialed CORS for untrusted origins. HttpOnly does not prevent
 malicious same-origin scripts from making authenticated requests.
@@ -400,7 +401,13 @@ For production use HTTPS and keep `REFRESH_COOKIE_SECURE` at its secure default.
 set `REFRESH_COOKIE_SECURE=false` in your local .env if your browser or HTTP client does not accept Secure cookies
 over loopback HTTP. Automated integration tests use HTTPS URLs. Do not disable Secure in production.
 
-Logout, absolute session expiry, and refresh-token family reuse detection are not yet implemented.
+Logout returns `204 No Content`, revokes the presented refresh token (if valid), and expires its cookie.
+It is idempotent even if the cookie is missing or invalid. The frontend must clear its in-memory access token
+and coordinate logout with in-flight refresh requests, including across tabs. If refresh wins a race with logout
+using the old cookie, the successor token is not revoked by logout. Already-issued access tokens remain valid
+until expiry (up to 15 minutes). See [security review](docs/security-review.md) for deployment limitations.
+
+Absolute session expiry and refresh-token family reuse detection are not yet implemented.
 
 ## Testing
 
