@@ -1,0 +1,198 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from macrotrack.models.token import RefreshToken
+from macrotrack.models.user import User
+from macrotrack.schemas.user import UserCreate
+from macrotrack.services.tokens import issue_refresh_token, revoke_refresh_token
+from macrotrack.services.users import register_user
+from macrotrack.tokens import generate_refresh_token, hash_refresh_token
+
+
+@pytest.fixture
+def registered_user(db_session: Session) -> User:
+    user_data = UserCreate(
+        username="Valeriy",
+        password="12345678",
+    )
+
+    return register_user(
+        session=db_session,
+        user_data=user_data,
+    )
+
+
+def test_issue_refresh_token(db_session: Session, registered_user: User) -> None:
+    token = issue_refresh_token(db_session, registered_user.id)
+    token_hash = hash_refresh_token(token)
+
+    db_session.flush()
+
+    refresh_token = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    )
+
+    assert refresh_token is not None
+    assert refresh_token.user_id == registered_user.id
+    assert refresh_token.token_hash == token_hash
+
+
+def test_refresh_token_expiration(
+    db_session: Session,
+    registered_user: User,
+) -> None:
+    before = datetime.now(timezone.utc)
+
+    token = issue_refresh_token(db_session, registered_user.id)
+
+    after = datetime.now(timezone.utc)
+
+    db_session.flush()
+
+    refresh_token = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(token))
+    )
+
+    assert refresh_token is not None
+    assert before <= refresh_token.created_at <= after
+    assert refresh_token.expires_at - refresh_token.created_at == timedelta(days=30)
+
+
+def test_refresh_token_not_revoked(
+    db_session: Session,
+    registered_user: User,
+) -> None:
+    token = issue_refresh_token(db_session, registered_user.id)
+
+    db_session.flush()
+
+    refresh_token = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(token))
+    )
+
+    assert refresh_token is not None
+    assert refresh_token.revoked_at is None
+
+
+def test_issue_refresh_token_without_commit(
+    db_session: Session,
+    registered_user: User,
+) -> None:
+    token = issue_refresh_token(db_session, registered_user.id)
+
+    db_session.flush()
+
+    stmt = select(RefreshToken).where(
+        RefreshToken.token_hash == hash_refresh_token(token)
+    )
+
+    refresh_token = db_session.scalar(stmt)
+
+    assert refresh_token is not None
+
+    db_session.rollback()
+
+    new_refresh_token = db_session.scalar(stmt)
+
+    assert new_refresh_token is None
+
+
+def test_revoke_refresh_token(
+    db_session: Session,
+    registered_user: User,
+) -> None:
+    token = issue_refresh_token(db_session, registered_user.id)
+    before = datetime.now(timezone.utc)
+
+    revoke_refresh_token(db_session, token)
+
+    after = datetime.now(timezone.utc)
+    db_session.flush()
+
+    record = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(token))
+    )
+    assert record is not None
+    assert record.revoked_at is not None
+    assert before <= record.revoked_at <= after
+
+
+def test_revoke_already_revoked_token(
+    db_session: Session,
+    registered_user: User,
+) -> None:
+    token = issue_refresh_token(db_session, registered_user.id)
+    record = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(token))
+    )
+    assert record is not None
+    revoked_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    record.revoked_at = revoked_at
+    db_session.flush()
+
+    revoke_refresh_token(db_session, token)
+    db_session.flush()
+    db_session.refresh(record)
+
+    assert record.revoked_at == revoked_at
+
+
+def test_revoke_expired_refresh_token(
+    db_session: Session,
+    registered_user: User,
+) -> None:
+    token = issue_refresh_token(db_session, registered_user.id)
+    record = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(token))
+    )
+    assert record is not None
+    record.created_at = datetime.now(timezone.utc) - timedelta(days=31)
+    record.expires_at = record.created_at + timedelta(days=30)
+    db_session.flush()
+
+    revoke_refresh_token(db_session, token)
+    db_session.flush()
+    db_session.refresh(record)
+
+    assert record.revoked_at is None
+
+
+def test_revoke_unknown_refresh_token(db_session: Session) -> None:
+    token = generate_refresh_token()
+    stmt = select(RefreshToken).where(
+        RefreshToken.token_hash == hash_refresh_token(token)
+    )
+
+    assert db_session.scalar(stmt) is None
+
+    revoke_refresh_token(db_session, token)
+    db_session.flush()
+
+    assert db_session.scalar(stmt) is None
+
+
+def test_revoke_refresh_token_without_commit(
+    db_session: Session,
+    registered_user: User,
+) -> None:
+    token = issue_refresh_token(db_session, registered_user.id)
+    db_session.commit()
+    stmt = select(RefreshToken).where(
+        RefreshToken.token_hash == hash_refresh_token(token)
+    )
+
+    revoke_refresh_token(db_session, token)
+    db_session.flush()
+
+    record = db_session.scalar(stmt)
+    assert record is not None
+    assert record.revoked_at is not None
+
+    db_session.rollback()
+
+    record = db_session.scalar(stmt)
+    assert record is not None
+    assert record.revoked_at is None

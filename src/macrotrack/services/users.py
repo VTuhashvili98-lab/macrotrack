@@ -1,10 +1,12 @@
+import re
+
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from macrotrack.models.user import User
 from macrotrack.schemas.user import UserCreate
-from macrotrack.security import hash_password
+from macrotrack.security import hash_password, verify_password
 
 
 class UsernameAlreadyExistsError(Exception):
@@ -39,5 +41,26 @@ def register_user(session: Session, user_data: UserCreate) -> User:
         raise
 
     session.refresh(user)
+
+    return user
+
+
+def authenticate_user(
+    session: Session,
+    username: str,
+    password: str,
+) -> User | None:
+    if re.fullmatch(r"[A-Za-z0-9_]{3,30}", username) is None:
+        return None
+
+    user = session.scalar(
+        select(User).where(func.lower(User.username) == username.lower())
+    )
+
+    if user is None:
+        return None
+
+    if not verify_password(password, user.password_hash):
+        return None
 
     return user
