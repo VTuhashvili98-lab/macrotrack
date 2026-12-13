@@ -15,5 +15,15 @@ services:
     volumes:
       - macrotrack-pgdata:/var/lib/postgresql
 
+  redis:
+    image: redis:8
+    container_name: macrotrack-redis
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:6379:6379"
+
+    command: [ "redis-server", "--save", "", "--appendonly", "no" ]
+
 volumes:
   macrotrack-pgdata:
