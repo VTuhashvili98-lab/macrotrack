@@ -3,15 +3,19 @@ import re
 from secrets import compare_digest
 from typing import Annotated
 
-from fastapi import Cookie, Depends, Header, HTTPException, Response, status
+from fastapi import Cookie, Depends, Header, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
 
 from macrotrack.database import get_session
 from macrotrack.models.user import User
+from macrotrack.services.rate_limit import increment_counter
 from macrotrack.tokens import REFRESH_TOKEN_EXPIRE_DAYS, decode_access_token
 
 bearer_scheme = HTTPBearer(auto_error=False)
+LOGIN_RATE_LIMIT = 5
+LOGIN_RATE_WINDOW_SECONDS = 60
 
 
 def require_admin(
@@ -66,6 +70,35 @@ def require_csrf_header(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Missing or invalid CSRF protection header",
+        )
+
+
+def require_login_rate_limit(request: Request) -> None:
+    if request.client is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Login temporarily unavailable",
+        )
+
+    key = f"rate_limit:login:ip:{request.client.host}"
+
+    try:
+        attempts = increment_counter(key, LOGIN_RATE_WINDOW_SECONDS)
+    except RedisError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Login temporarily unavailable",
+            headers={"Cache-Control": "no-store"},
+        ) from exc
+
+    if attempts > LOGIN_RATE_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login requests",
+            headers={
+                "Retry-After": str(LOGIN_RATE_WINDOW_SECONDS),
+                "Cache-Control": "no-store",
+            },
         )
 
 

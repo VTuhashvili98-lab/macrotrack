@@ -37,6 +37,8 @@ def client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
     monkeypatch.setenv("REFRESH_COOKIE_SECURE", "true")
+    # Keep unrelated API tests independent of the shared rate-limit state.
+    monkeypatch.setattr("macrotrack.auth.increment_counter", lambda key, seconds: 1)
 
     def get_test_session() -> Iterator[Session]:
         with Session(

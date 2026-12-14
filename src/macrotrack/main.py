@@ -14,6 +14,7 @@ from macrotrack.auth import (
     get_refresh_token_from_cookie,
     require_admin,
     require_csrf_header,
+    require_login_rate_limit,
     set_refresh_cookie,
 )
 from macrotrack.database import get_session
@@ -218,7 +219,7 @@ def create_user(
 @app.post(
     "/auth/login",
     response_model=TokenResponse,
-    dependencies=[Depends(require_csrf_header)],
+    dependencies=[Depends(require_csrf_header), Depends(require_login_rate_limit)],
 )
 def login(
     user_data: UserLogin,
