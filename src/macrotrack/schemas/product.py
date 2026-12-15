@@ -2,7 +2,8 @@ from decimal import Decimal
 from typing import Annotated, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
-from pydantic.json_schema import JsonDict, SkipJsonSchema
+from pydantic.json_schema import SkipJsonSchema
+from pydantic_core import core_schema
 
 
 def _reject_nul(value: object) -> object:
@@ -52,11 +53,13 @@ class ProductRead(BaseModel):
     carbs: Decimal
 
 
-def _remove_null_defaults(schema: JsonDict) -> None:
+def _remove_null_defaults(schema: core_schema.JsonDict) -> None:
     properties = schema.get("properties")
     if isinstance(properties, dict):
         for field in ("name", "calories", "protein", "fat", "carbs"):
-            properties[field].pop("default", None)
+            property_schema = properties.get(field)
+            if isinstance(property_schema, dict):
+                property_schema.pop("default", None)
 
 
 class ProductUpdate(BaseModel):
