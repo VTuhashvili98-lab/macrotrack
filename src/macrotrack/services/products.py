@@ -1,9 +1,14 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from macrotrack.models.product import Product
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
+
+
+DEFAULT_PAGE_SIZE = 100
+MAX_PAGE_SIZE = 100
+MAX_PAGE_OFFSET = 2_147_483_647
 
 
 class ProductNameConflictError(Exception):
@@ -22,7 +27,7 @@ def _commit(session: Session) -> None:
         constraint_name = getattr(
             getattr(exc.orig, "diag", None), "constraint_name", None
         )
-        if constraint_name == "uq_products_name":
+        if constraint_name == "uq_products_name_lower":
             raise ProductNameConflictError("Product name already exists") from exc
         if constraint_name == "food_entries_product_id_fkey":
             raise ProductInUseError("Product is used in food entries") from exc
@@ -32,10 +37,32 @@ def _commit(session: Session) -> None:
         raise
 
 
-def list_products(session: Session) -> list[ProductRead]:
+def list_products(
+    session: Session,
+    *,
+    limit: int = DEFAULT_PAGE_SIZE,
+    offset: int = 0,
+    search: str | None = None,
+) -> list[ProductRead]:
+    if not 1 <= limit <= MAX_PAGE_SIZE or not 0 <= offset <= MAX_PAGE_OFFSET:
+        raise ValueError("Invalid product pagination")
+
+    statement = select(Product)
+    if search is not None:
+        search = " ".join(search.split())
+        if not search or len(search) > 200:
+            raise ValueError("Invalid product search")
+        statement = statement.where(
+            Product.name.icontains(search, autoescape=True)
+        )
+    statement = (
+        statement.order_by(func.lower(Product.name), Product.id)
+        .limit(limit)
+        .offset(offset)
+    )
     return [
         ProductRead.model_validate(product)
-        for product in session.scalars(select(Product))
+        for product in session.scalars(statement)
     ]
 
 

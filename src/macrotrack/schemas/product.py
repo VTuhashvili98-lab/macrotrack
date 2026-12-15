@@ -1,11 +1,24 @@
 from decimal import Decimal
-from typing import Self
+from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+
+
+def _normalize_name(value: object) -> object:
+    if isinstance(value, str):
+        return " ".join(value.split())
+    return value
+
+
+ProductName = Annotated[
+    str, Field(min_length=1, max_length=200), BeforeValidator(_normalize_name)
+]
 
 
 class ProductCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    model_config = ConfigDict(extra="forbid")
+
+    name: ProductName
     brand: str | None = Field(default=None, max_length=100)
 
     calories: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
@@ -27,7 +40,9 @@ class ProductRead(BaseModel):
 
 
 class ProductUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
+    model_config = ConfigDict(extra="forbid")
+
+    name: ProductName | None = None
     brand: str | None = Field(default=None, max_length=100)
 
     calories: Decimal | None = Field(default=None, ge=0, max_digits=8, decimal_places=2)

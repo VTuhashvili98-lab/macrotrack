@@ -1,0 +1,142 @@
+import os
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from macrotrack.models.food_entry import FoodEntry
+from macrotrack.models.user import User
+
+DATA = {"name": "Milk", "calories": "60", "protein": "3", "fat": "3", "carbs": "5"}
+
+
+@pytest.fixture
+def admin(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    monkeypatch.setenv("ADMIN_API_KEY", "product-test-key")
+    return {"Authorization": f"Bearer {os.environ['ADMIN_API_KEY']}"}
+
+
+def test_crud(client: TestClient, admin: dict[str, str]) -> None:
+    response = client.post(
+        "/products", headers=admin, json={**DATA, "name": "  Whole   Milk  "}
+    )
+    assert response.status_code == 201
+    product = response.json()
+    assert product["name"] == "Whole Milk"
+    url = f"/products/{product['id']}"
+    assert client.get(url).json() == product
+    response = client.patch(url, headers=admin, json={"brand": "Example"})
+    assert response.status_code == 200
+    assert response.json()["brand"] == "Example"
+    assert Decimal(response.json()["calories"]) == 60
+    response = client.patch(url, headers=admin, json={"brand": None})
+    assert response.status_code == 200
+    assert response.json()["brand"] is None
+    assert client.delete(url, headers=admin).status_code == 204
+    assert client.get(url).status_code == 404
+    assert client.patch(url, headers=admin, json={"name": "New"}).status_code == 404
+    assert client.delete(url, headers=admin).status_code == 404
+
+
+def test_name_conflicts(client: TestClient, admin: dict[str, str]) -> None:
+    first = client.post("/products", headers=admin, json=DATA)
+    assert first.status_code == 201
+    duplicate = client.post(
+        "/products", headers=admin, json={**DATA, "name": "  MILK  "}
+    )
+    assert duplicate.status_code == 409
+    second = client.post("/products", headers=admin, json={**DATA, "name": "Tea"})
+    assert second.status_code == 201
+    url = f"/products/{second.json()['id']}"
+    assert client.patch(url, headers=admin, json={"name": "milk"}).status_code == 409
+    assert client.get(url).json()["name"] == "Tea"
+    assert client.patch(url, headers=admin, json={"name": "TEA"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"id": 1},
+        {"unknown": "value"},
+        {"name": "   "},
+        {"name": None},
+        {"name": "x" * 201},
+        {"calories": -1},
+        {"protein": None},
+        {"fat": "NaN"},
+        {"carbs": "0.001"},
+        {"brand": "x" * 101},
+    ],
+)
+def test_invalid_payload(
+    client: TestClient, admin: dict[str, str], payload: dict[str, object]
+) -> None:
+    assert client.post(
+        "/products", headers=admin, json={**DATA, **payload}
+    ).status_code == 422
+    created = client.post("/products", headers=admin, json=DATA)
+    assert created.status_code == 201
+    url = f"/products/{created.json()['id']}"
+    assert client.patch(url, headers=admin, json=payload).status_code == 422
+    assert client.get(url).json() == created.json()
+
+
+def test_search_and_pagination(client: TestClient, admin: dict[str, str]) -> None:
+    for name in ["zebra milk", "Apple milk", "Banana milk", "100% juice", "100x juice"]:
+        assert client.post(
+            "/products", headers=admin, json={**DATA, "name": name}
+        ).status_code == 201
+    response = client.get("/products", params={"search": "MILK", "limit": 2})
+    assert response.status_code == 200
+    assert [p["name"] for p in response.json()] == ["Apple milk", "Banana milk"]
+    response = client.get(
+        "/products", params={"search": "milk", "limit": 2, "offset": 2}
+    )
+    assert [p["name"] for p in response.json()] == ["zebra milk"]
+    assert client.get("/products", params={"search": "milk", "offset": 3}).json() == []
+    assert [
+        p["name"] for p in client.get("/products", params={"search": "%"}).json()
+    ] == ["100% juice"]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"limit": 0},
+        {"limit": 101},
+        {"offset": -1},
+        {"offset": 2147483648},
+        {"search": ""},
+        {"search": "   "},
+        {"search": "x" * 201},
+    ],
+)
+def test_invalid_query(client: TestClient, params: dict[str, object]) -> None:
+    assert client.get("/products", params=params).status_code == 422
+
+
+def test_referenced_product(
+    client: TestClient, admin: dict[str, str], db_session: Session
+) -> None:
+    response = client.post("/products", headers=admin, json=DATA)
+    assert response.status_code == 201
+    product_id = response.json()["id"]
+    user = User(username="product_test_user", password_hash="unused")
+    db_session.add(user)
+    db_session.flush()
+    db_session.add(
+        FoodEntry(
+            user_id=user.id,
+            product_id=product_id,
+            grams=Decimal("100"),
+            eaten_at=datetime.now(timezone.utc),
+        )
+    )
+    db_session.commit()
+    url = f"/products/{product_id}"
+    response = client.delete(url, headers=admin)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Product is used in food entries"}
+    assert client.get(url).status_code == 200
