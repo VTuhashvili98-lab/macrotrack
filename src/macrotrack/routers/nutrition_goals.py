@@ -1,12 +1,17 @@
-from fastapi import APIRouter, HTTPException, status
+from datetime import date
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, status
 
 from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
 from macrotrack.schemas.nutrition_goal import NutritionGoalRead, NutritionGoalWrite
+from macrotrack.schemas.nutrition_progress import NutritionProgressRead
 from macrotrack.services.nutrition_goals import (
     delete_nutrition_goal,
     get_nutrition_goal,
     upsert_nutrition_goal,
 )
+from macrotrack.services.nutrition_progress import get_nutrition_progress
 
 router = APIRouter(
     prefix="/nutrition-goals",
@@ -44,3 +49,16 @@ def write_goal(
 def delete_goal(user: CurrentUser, session: DatabaseSession) -> None:
     if not delete_nutrition_goal(session, user.id):
         raise _not_found()
+
+
+@router.get("/progress", response_model=NutritionProgressRead)
+def read_progress(
+    day: date,
+    timezone_name: Annotated[str, Query(min_length=1, max_length=255)],
+    user: CurrentUser,
+    session: DatabaseSession,
+) -> NutritionProgressRead:
+    progress = get_nutrition_progress(session, user.id, day, timezone_name)
+    if progress is None:
+        raise _not_found()
+    return progress
