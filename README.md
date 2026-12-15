@@ -5,9 +5,10 @@
 The project is designed to help users monitor their daily calorie intake and macronutrients: protein, fat, and
 carbohydrates.
 
-MacroTrack is currently under active development. The implemented modules include a product catalog that stores
-nutritional information per 100 grams of food, user registration, and token-based authentication.
-Personal nutrition goals and food diary features are not yet available.
+MacroTrack is currently under active development. The API includes a product catalog with nutritional values per
+100 grams, user registration, token-based authentication, Redis-backed login rate limiting, and a personal food
+diary with automatic nutritional calculations and totals for a selected time period.
+Personal nutrition goals and progress against those goals are not yet implemented.
 
 The project also serves as a practical backend development portfolio project, focusing on API design, relational
 databases, database migrations, automated testing, and continuous integration.
@@ -22,10 +23,12 @@ databases, database migrations, automated testing, and continuous integration.
 | SQLAlchemy     | Object-relational mapping (ORM)               |
 | PostgreSQL 18  | Relational database                           |
 | Alembic        | Database schema migrations                    |
-| Docker Compose | PostgreSQL container management               |
+| Docker Compose | PostgreSQL and Redis container management     |
+| Redis 8        | Login rate limiting                           |
 | uv             | Dependency and Python environment management  |
 | pytest         | Automated testing                             |
 | Ruff           | Code linting                                  |
+| mypy           | Static type checking                          |
 | GitHub Actions | Continuous integration                        |
 | pwdlib / Argon2 | Password hashing                              |
 
@@ -60,6 +63,24 @@ databases, database migrations, automated testing, and continuous integration.
 - Authenticate administrative requests using an API key and HTTP Bearer authentication.
 - Allow public read-only access to the product catalog.
 
+**Food Diary**
+
+- Create, retrieve, partially update, and delete personal food entries.
+- Record a product, portion weight in grams, and timezone-aware consumption time.
+- Restrict all diary operations to the authenticated user's own entries.
+- Calculate calories, protein, fat, and carbohydrates from current product values using SQL joins.
+- Aggregate nutritional totals for a selected time period in PostgreSQL.
+- Paginate diary entries with bounded `limit` and `offset` parameters.
+- Prevent deletion of products referenced by food entries.
+
+**Authentication and Security**
+
+- Short-lived JWT access tokens and rotating refresh tokens in HttpOnly cookies.
+- SHA-256 hashes of refresh tokens in PostgreSQL; CSRF protection for authentication requests.
+- Redis-backed login rate limiting: five attempts per IP per 60-second fixed window.
+- Centralized validation error handling without raw input or exception context.
+- No-store caching policy for successful diary responses and handled diary validation errors.
+
 **Database Management**
 
 - PostgreSQL persistence using SQLAlchemy.
@@ -71,16 +92,15 @@ databases, database migrations, automated testing, and continuous integration.
 - Automated tests with pytest and FastAPI TestClient.
 - A separate PostgreSQL database for testing with per-test transaction rollback and SQLAlchemy savepoints.
 - Tests for registration service logic, HTTP responses, password hashing, and schema validation.
-- Ruff linting.
+- Ruff linting and strict mypy checks.
+- PostgreSQL integration tests covering diary ownership, aggregation, pagination, and concurrent updates.
 - GitHub Actions CI for Pull Requests targeting `main`.
 
 ### Planned
 
 - Refresh-token family management and absolute session expiry.
 - Personal nutrition goals.
-- Daily food diary.
-- Meals and food entries.
-- Automatic calorie and macronutrient calculations.
+- Optional meal grouping and additional portion units.
 - Daily nutritional progress tracking.
 - Product submission requests with administrator review.
 
@@ -90,34 +110,27 @@ These features are planned and are not part of the current API.
 
 ```text
 macrotrack/
-├── .github/
-│   └── workflows/
-│       └── ci.yml
+├── .github/workflows/ci.yml
+├── docs/security-review.md
 ├── migrations/
-├── src/
-│   └── macrotrack/
-│       ├── models/
-│       │   ├── base.py
-│       │   ├── product.py
-│       │   └── user.py
-│       ├── schemas/
-│       │   ├── product.py
-│       │   └── user.py
-│       ├── services/
-│       │   └── users.py
-│       ├── auth.py
-│       ├── database.py
-│       ├── main.py
-│       └── security.py
+├── src/macrotrack/
+│   ├── models/           # SQLAlchemy models
+│   ├── schemas/          # Pydantic request and response schemas
+│   ├── services/         # Business logic and SQL queries
+│   ├── routers/
+│   │   ├── auth.py
+│   │   ├── food_entries.py
+│   │   ├── health.py
+│   │   ├── products.py
+│   │   └── users.py
+│   ├── auth.py
+│   ├── database.py
+│   ├── dependencies.py   # Shared FastAPI dependencies
+│   ├── main.py            # Application assembly and exception handlers
+│   ├── redis_client.py
+│   ├── security.py
+│   └── tokens.py
 ├── tests/
-│   ├── conftest.py
-│   ├── test_product.py
-│   ├── test_security.py
-│   ├── test_users_api.py
-│   ├── test_users_schema.py
-│   └── test_users_service.py
-├── .gitignore
-├── .python-version
 ├── alembic.ini
 ├── compose.yaml
 ├── pyproject.toml
@@ -175,9 +188,9 @@ Replace the example credentials and keys with your own local values. Generate a 
 
 The `.env` file is excluded from version control and must not be committed to Git.
 
-### 4. Start PostgreSQL
+### 4. Start PostgreSQL and Redis
 
-Start the database container:
+Start both service containers:
 
 ```bash
 docker compose up -d
@@ -189,7 +202,8 @@ The database is configured to listen on:
 127.0.0.1:5432
 ```
 
-The Docker Compose configuration uses PostgreSQL 18 and a persistent Docker volume.
+The Docker Compose configuration uses PostgreSQL 18 with a persistent Docker volume and Redis 8 on
+`127.0.0.1:6379`. Redis stores temporary rate-limit counters and has persistence disabled.
 
 ### 5. Apply database migrations
 
@@ -371,7 +385,8 @@ The API key is read from the `ADMIN_API_KEY` environment variable.
 
 Requests without valid administrator credentials receive HTTP `401 Unauthorized`.
 
-Public GET endpoints do not require authentication.
+Only product catalog reads and the health check are public GET endpoints. The user profile and all food diary
+endpoints require a valid user access token.
 
 This is a separate administrator authentication mechanism for the current MVP.
 
@@ -408,6 +423,102 @@ using the old cookie, the successor token is not revoked by logout. Already-issu
 until expiry (up to 15 minutes). See [security review](docs/security-review.md) for deployment limitations.
 
 Absolute session expiry and refresh-token family reuse detection are not yet implemented.
+
+## Food Diary API
+
+All endpoints require the current user's access token:
+
+```http
+Authorization: Bearer ACCESS_TOKEN
+```
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/food-entries` | Create an entry |
+| GET | `/food-entries` | List entries in a time period, with pagination |
+| GET | `/food-entries/summary` | Calculate total calories and macronutrients for a period |
+| GET | `/food-entries/{entry_id}` | Retrieve an entry |
+| PATCH | `/food-entries/{entry_id}` | Partially update an entry |
+| DELETE | `/food-entries/{entry_id}` | Delete an entry |
+
+### Create an entry
+
+```http
+POST /food-entries
+Authorization: Bearer ACCESS_TOKEN
+Content-Type: application/json
+```
+
+```json
+{
+  "product_id": 1,
+  "grams": "250.00",
+  "eaten_at": "2026-12-15T09:00:00+03:00"
+}
+```
+
+Successful creation returns `201 Created` with the entry ID, product ID and name, portion weight, consumption
+and creation timestamps, and calculated nutritional values. The portion must be positive, no greater than
+999999.99 grams, and have at most two decimal places. The product must exist. The user ID is derived from
+the access token, never accepted from the request body.
+
+PATCH accepts any subset of `product_id`, `grams`, and `eaten_at`; explicit nulls and extra fields are rejected.
+Successful updates return `200 OK`, and successful deletion returns `204 No Content`.
+
+### List entries and pagination
+
+```http
+GET /food-entries?start=2026-12-15T00:00:00%2B03:00&end=2026-12-16T00:00:00%2B03:00&limit=100&offset=0
+```
+
+| Parameter | Description |
+|---|---|
+| `start` | Required timezone-aware datetime, inclusive |
+| `end` | Required timezone-aware datetime, exclusive |
+| `limit` | Number of entries per page, 1–100; default 100 |
+| `offset` | Number of matching entries to skip, 0–2147483647; default 0 |
+
+The service compares period boundaries as UTC instants. Clients specify the appropriate local-day boundaries
+and URL-encode numeric timezone offsets when constructing query strings. The interval is half-open:
+`start <= eaten_at < end`.
+
+Entries are sorted by `eaten_at DESC, id DESC` and returned as a JSON array. Request subsequent pages by
+increasing the offset by the page size. An empty page is returned as `[]`. Offset pagination may shift when
+entries are added, edited, or deleted between requests; it does not provide a consistent multi-request snapshot.
+
+### Nutritional summary
+
+```http
+GET /food-entries/summary?start=2026-12-15T00:00:00%2B03:00&end=2026-12-16T00:00:00%2B03:00
+```
+
+Example response:
+
+```json
+{
+  "calories": "995",
+  "protein": "80",
+  "fat": "10.5",
+  "carbs": "136.5"
+}
+```
+
+The summary covers the entire requested period, independently of list pagination. SQLAlchemy builds a
+PostgreSQL query using `JOIN`, `SUM`, and `COALESCE`. Empty periods return zero for all four totals. Decimal
+values are serialized as strings; clients should not assume a fixed number of decimal places.
+
+For each entry, nutrients are calculated as `product nutrient per 100 g * grams / 100`. The diary stores
+the product reference and portion weight rather than nutritional snapshots. **Editing a product changes
+historical diary calculations.** This is an intentional MVP trade-off. Products referenced by diary entries
+cannot be deleted; attempting to do so returns `409 Conflict`.
+
+### Errors
+
+- `401 Unauthorized`: missing or invalid access token.
+- `404 Not Found`: nonexistent product or nonexistent/inaccessible diary entry.
+- `422 Unprocessable Content`: invalid request fields, period, or pagination.
+- Validation errors return `detail` as a list for request validation or a string for an invalid period.
+- Successful diary responses and handled diary validation and not-found errors include `Cache-Control: no-store`.
 
 ## Testing
 
@@ -455,15 +566,23 @@ transaction-scoped database connection and SQLAlchemy sessions with `join_transa
 The outer transaction is rolled back after each test, isolating the test's database changes even when application
 code calls `session.commit()`.
 
-Expanded product CRUD integration tests and additional invalid-input API tests remain future improvements.
+Diary tests also cover owner isolation, invalid portions and periods, product replacement, moving entries
+between days, decimal aggregation, empty summaries, DST transitions, pagination, and concurrent partial updates
+with independent PostgreSQL sessions. Expanded product CRUD coverage remains a future improvement.
 
-### 4. Run Ruff
+### 4. Run Ruff and mypy
 
 ```bash
 uv run ruff check .
 ```
 
 Ruff checks the code against the linting rules defined in `pyproject.toml`.
+
+```bash
+uv run mypy
+```
+
+mypy performs strict static type checking of `src/macrotrack`.
 
 ## Continuous Integration
 
@@ -483,11 +602,10 @@ The workflow runs when a Pull Request targets the `main` branch.
 2. Install uv.
 3. Install Python 3.14.
 4. Synchronize dependencies using `uv.lock`.
-5. Run Ruff.
-6. Start an isolated PostgreSQL 18 service.
-7. Create the test database.
-8. Apply Alembic migrations.
-9. Run pytest.
+5. Run Ruff and mypy.
+6. Create the test database in the isolated PostgreSQL 18 service (Redis 8 is also available).
+7. Apply Alembic migrations.
+8. Run pytest.
 
 The workflow uses temporary database credentials and an isolated test environment.
 
@@ -530,14 +648,15 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] Password hashing and registration validation
 - [x] User login and token-based authentication
 - [x] Authenticated user profile endpoint
-- [ ] User-specific nutrition authorization
+- [x] User-specific nutrition authorization
 - [ ] Personal calorie and macronutrient goals
 
 **Phase 3 — Food Diary**
 
 - [ ] Meals
-- [ ] Food entries with quantities in grams
-- [ ] Daily calorie and macronutrient totals
+- [x] Food entries with quantities in grams
+- [x] Daily calorie and macronutrient totals
+- [x] Paginated diary history
 - [ ] Nutritional progress against personal goals
 
 **Phase 4 — Future Improvements**
@@ -553,8 +672,8 @@ This approach helps keep the main branch organized and makes changes easier to r
 
 **Status: Active development — MVP**
 
-The product catalog API, user registration, token-based authentication, and CI pipeline are implemented on the active
-development branch. User-facing nutrition tracking is not yet available.
+The backend supports the product catalog, user registration, access and refresh tokens, login rate limiting,
+food diary CRUD, and nutritional summaries. Personal goals, progress tracking, and deployment are upcoming.
 
 ## Author
 
