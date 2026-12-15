@@ -1,0 +1,189 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from macrotrack.models.product import Product
+from macrotrack.models.user import User
+from macrotrack.tokens import create_access_token
+
+URL = "/nutrition-goals/progress"
+PARAMS = {"day": "2026-12-15", "timezone_name": "Europe/Moscow"}
+TARGETS = {"calories": "400", "protein": "20", "fat": "0", "carbs": "30"}
+
+
+@pytest.fixture
+def progress_users(
+    db_session: Session,
+) -> tuple[dict[str, str], dict[str, str], int]:
+    owner = User(username="api_progress_owner", password_hash="unused")
+    other = User(username="api_progress_other", password_hash="unused")
+    product = Product(
+        name="API progress product",
+        calories=Decimal("200"),
+        protein=Decimal("10"),
+        fat=Decimal("5"),
+        carbs=Decimal("30"),
+    )
+    db_session.add_all([owner, other, product])
+    db_session.flush()
+    result = (
+        {"Authorization": f"Bearer {create_access_token(owner.id)}"},
+        {"Authorization": f"Bearer {create_access_token(other.id)}"},
+        product.id,
+    )
+    db_session.commit()
+    return result
+
+
+def test_progress_lifecycle(
+    client: TestClient,
+    progress_users: tuple[dict[str, str], dict[str, str], int],
+) -> None:
+    owner, other, product_id = progress_users
+    assert client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    assert client.put("/nutrition-goals", headers=other, json=TARGETS).status_code == 200
+
+    for headers, eaten_at in [
+        (owner, "2026-12-14T21:00:00Z"),
+        (owner, "2026-12-15T20:59:59Z"),
+        (owner, "2026-12-14T20:59:59Z"),
+        (owner, "2026-12-15T21:00:00Z"),
+        (other, "2026-12-15T12:00:00Z"),
+    ]:
+        response = client.post(
+            "/food-entries",
+            headers=headers,
+            json={"product_id": product_id, "grams": "100", "eaten_at": eaten_at},
+        )
+        assert response.status_code == 201
+
+    response = client.get(URL, headers=owner, params=PARAMS)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    data = response.json()
+    assert set(data) == {"start", "end", *TARGETS}
+    assert datetime.fromisoformat(data["start"]) == datetime(
+        2026, 12, 14, 21, tzinfo=timezone.utc
+    )
+    assert datetime.fromisoformat(data["end"]) == datetime(
+        2026, 12, 15, 21, tzinfo=timezone.utc
+    )
+    expected = {
+        "calories": (400, 400, 0, 100),
+        "protein": (20, 20, 0, 100),
+        "fat": (0, 10, -10, None),
+        "carbs": (30, 60, -30, 200),
+    }
+    for nutrient, values in expected.items():
+        assert set(data[nutrient]) == {"target", "consumed", "remaining", "percentage"}
+        for field, value in zip(
+            ("target", "consumed", "remaining", "percentage"), values, strict=True
+        ):
+            actual = data[nutrient][field]
+            if value is None:
+                assert actual is None
+            else:
+                assert isinstance(actual, str)
+                assert Decimal(actual) == value
+
+    response = client.get(URL, headers=other, params=PARAMS)
+    assert response.status_code == 200
+    assert Decimal(response.json()["calories"]["consumed"]) == 200
+
+    response = client.put(
+        "/nutrition-goals", headers=owner, json={**TARGETS, "calories": "800"}
+    )
+    assert response.status_code == 200
+    response = client.get(URL, headers=owner, params=PARAMS)
+    assert response.status_code == 200
+    assert Decimal(response.json()["calories"]["percentage"]) == 50
+
+    assert client.delete("/nutrition-goals", headers=owner).status_code == 204
+    assert client.get(URL, headers=owner, params=PARAMS).status_code == 404
+
+
+def test_empty_day(
+    client: TestClient,
+    progress_users: tuple[dict[str, str], dict[str, str], int],
+) -> None:
+    owner, _, _ = progress_users
+    assert client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    response = client.get(URL, headers=owner, params=PARAMS)
+    assert response.status_code == 200
+    for nutrient, target in TARGETS.items():
+        data = response.json()[nutrient]
+        assert Decimal(data["consumed"]) == 0
+        assert Decimal(data["remaining"]) == Decimal(target)
+        if Decimal(target) == 0:
+            assert data["percentage"] is None
+        else:
+            assert Decimal(data["percentage"]) == 0
+
+
+def test_missing_goal(
+    client: TestClient,
+    progress_users: tuple[dict[str, str], dict[str, str], int],
+) -> None:
+    owner, other, _ = progress_users
+    assert client.put("/nutrition-goals", headers=other, json=TARGETS).status_code == 200
+    response = client.get(URL, headers=owner, params=PARAMS)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Nutrition goal not found"}
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer invalid"}])
+def test_requires_authentication(client: TestClient, headers: dict[str, str]) -> None:
+    response = client.get(URL, headers=headers, params=PARAMS)
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"day": PARAMS["day"]},
+        {"timezone_name": PARAMS["timezone_name"]},
+        {**PARAMS, "day": "invalid"},
+        {**PARAMS, "day": "2026-02-30"},
+        {**PARAMS, "timezone_name": ""},
+        {**PARAMS, "timezone_name": "a" * 256},
+        {**PARAMS, "timezone_name": "Invalid/Zone"},
+        {**PARAMS, "day": "9999-12-31"},
+        {"day": "2011-12-30", "timezone_name": "Pacific/Apia"},
+    ],
+)
+def test_invalid_parameters(
+    client: TestClient,
+    progress_users: tuple[dict[str, str], dict[str, str], int],
+    params: dict[str, str],
+) -> None:
+    owner, _, _ = progress_users
+    assert client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    response = client.get(URL, headers=owner, params=params)
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "detail" in response.json()
+
+
+@pytest.mark.parametrize("day, hours", [("2026-03-08", 23), ("2026-11-01", 25)])
+def test_daylight_saving(
+    client: TestClient,
+    progress_users: tuple[dict[str, str], dict[str, str], int],
+    day: str,
+    hours: int,
+) -> None:
+    owner, _, _ = progress_users
+    assert client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    response = client.get(
+        URL, headers=owner, params={"day": day, "timezone_name": "America/New_York"}
+    )
+    assert response.status_code == 200
+    data = response.json()
+    start = datetime.fromisoformat(data["start"]).astimezone(timezone.utc)
+    end = datetime.fromisoformat(data["end"]).astimezone(timezone.utc)
+    assert end - start == timedelta(hours=hours)
