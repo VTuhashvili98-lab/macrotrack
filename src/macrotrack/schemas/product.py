@@ -28,16 +28,19 @@ ProductBrand = Annotated[
 ]
 
 
+ProductNutrient = Annotated[Decimal, Field(ge=0, max_digits=8, decimal_places=2)]
+
+
 class ProductCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: ProductName
     brand: ProductBrand | None = None
 
-    calories: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
-    protein: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
-    fat: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
-    carbs: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
+    calories: ProductNutrient
+    protein: ProductNutrient
+    fat: ProductNutrient
+    carbs: ProductNutrient
 
 
 class ProductRead(BaseModel):
@@ -72,10 +75,10 @@ class ProductUpdate(BaseModel):
     name: ProductName | SkipJsonSchema[None] = None
     brand: ProductBrand | None = None
 
-    calories: Decimal | SkipJsonSchema[None] = Field(default=None, ge=0, max_digits=8, decimal_places=2)
-    protein: Decimal | SkipJsonSchema[None] = Field(default=None, ge=0, max_digits=8, decimal_places=2)
-    fat: Decimal | SkipJsonSchema[None] = Field(default=None, ge=0, max_digits=8, decimal_places=2)
-    carbs: Decimal | SkipJsonSchema[None] = Field(default=None, ge=0, max_digits=8, decimal_places=2)
+    calories: ProductNutrient | SkipJsonSchema[None] = None
+    protein: ProductNutrient | SkipJsonSchema[None] = None
+    fat: ProductNutrient | SkipJsonSchema[None] = None
+    carbs: ProductNutrient | SkipJsonSchema[None] = None
 
     @model_validator(mode="after")
     def validate_null_values(self) -> Self:
