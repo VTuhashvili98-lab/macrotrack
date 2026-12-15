@@ -1,11 +1,10 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, HTTPException, Path, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from macrotrack.auth import require_admin
-from macrotrack.dependencies import DatabaseSession
+from macrotrack.dependencies import DatabaseSession, admin_required
 from macrotrack.models.product import Product
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
 
@@ -41,7 +40,7 @@ def get_product(
     "",
     response_model=ProductRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_admin)],
+    dependencies=[admin_required],
 )
 def create_product(
     data: ProductCreate,
@@ -78,7 +77,7 @@ def create_product(
 @router.patch(
     "/{product_id}",
     response_model=ProductRead,
-    dependencies=[Depends(require_admin)],
+    dependencies=[admin_required],
 )
 def update_product(
     product_id: ProductId,
@@ -125,7 +124,7 @@ def update_product(
 @router.delete(
     "/{product_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_admin)],
+    dependencies=[admin_required],
 )
 def delete_product(
     product_id: ProductId,

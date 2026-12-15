@@ -1,16 +1,16 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Response, status
 
 from macrotrack.auth import (
     delete_refresh_cookie,
-    get_optional_refresh_token_from_cookie,
-    get_refresh_token_from_cookie,
-    require_csrf_header,
-    require_login_rate_limit,
     set_refresh_cookie,
 )
-from macrotrack.dependencies import DatabaseSession
+from macrotrack.dependencies import (
+    DatabaseSession,
+    OptionalRefreshTokenCookie,
+    RefreshTokenCookie,
+    csrf_required,
+    login_rate_limit,
+)
 from macrotrack.schemas.token import TokenResponse
 from macrotrack.schemas.user import UserLogin
 from macrotrack.services.tokens import (
@@ -27,7 +27,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 @router.post(
     "/login",
     response_model=TokenResponse,
-    dependencies=[Depends(require_csrf_header), Depends(require_login_rate_limit)],
+    dependencies=[csrf_required, login_rate_limit],
 )
 def login(
     user_data: UserLogin,
@@ -60,12 +60,12 @@ def login(
 @router.post(
     "/refresh",
     response_model=TokenResponse,
-    dependencies=[Depends(require_csrf_header)],
+    dependencies=[csrf_required],
 )
 def refresh(
     response: Response,
     session: DatabaseSession,
-    refresh_token: Annotated[str, Depends(get_refresh_token_from_cookie)],
+    refresh_token: RefreshTokenCookie,
 ) -> TokenResponse:
     tokens = rotate_refresh_token(session, refresh_token)
 
@@ -87,13 +87,11 @@ def refresh(
 @router.post(
     "/logout",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_csrf_header)],
+    dependencies=[csrf_required],
 )
 def logout(
     session: DatabaseSession,
-    refresh_token: Annotated[
-        str | None, Depends(get_optional_refresh_token_from_cookie)
-    ],
+    refresh_token: OptionalRefreshTokenCookie,
 ) -> Response:
     if refresh_token is not None:
         revoke_refresh_token(session, refresh_token)

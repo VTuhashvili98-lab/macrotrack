@@ -1,9 +1,9 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
+from fastapi import APIRouter, HTTPException, Path, Query, status
 from pydantic import AwareDatetime
 
-from macrotrack.dependencies import CurrentUser, DatabaseSession
+from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
 from macrotrack.schemas.food_entry import (
     FoodEntryCreate,
     FoodEntryRead,
@@ -21,14 +21,10 @@ from macrotrack.services.food_entries import (
 EntryId = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
 
-def prevent_caching(response: Response) -> None:
-    response.headers["Cache-Control"] = "no-store"
-
-
 router = APIRouter(
     prefix="/food-entries",
     tags=["Food diary"],
-    dependencies=[Depends(prevent_caching)],
+    dependencies=[no_store],
 )
 
 
