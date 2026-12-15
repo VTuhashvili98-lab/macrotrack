@@ -17,8 +17,7 @@ def test_api_route_contract() -> None:
     }
 
     actual = {
-        path: set(operations)
-        for path, operations in app.openapi()["paths"].items()
+        path: set(operations) for path, operations in app.openapi()["paths"].items()
     }
 
     assert actual == expected

@@ -66,9 +66,7 @@ def list_entries(
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
     offset: Annotated[int, Query(ge=0, le=MAX_PAGE_OFFSET)] = 0,
 ) -> list[FoodEntryRead]:
-    return list_food_entries(
-        session, user.id, start, end, limit=limit, offset=offset
-    )
+    return list_food_entries(session, user.id, start, end, limit=limit, offset=offset)
 
 
 @router.get("/summary", response_model=FoodEntrySummary)

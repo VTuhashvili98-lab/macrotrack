@@ -40,12 +40,8 @@ def _payload(product_id: int, eaten_at: str = EATEN_AT) -> dict[str, int | str]:
     return {"product_id": product_id, "grams": "250", "eaten_at": eaten_at}
 
 
-def _create_entry(
-    client: TestClient, headers: dict[str, str], product_id: int
-) -> int:
-    response = client.post(
-        "/food-entries", headers=headers, json=_payload(product_id)
-    )
+def _create_entry(client: TestClient, headers: dict[str, str], product_id: int) -> int:
+    response = client.post("/food-entries", headers=headers, json=_payload(product_id))
     assert response.status_code == 201
     return int(response.json()["id"])
 
@@ -54,9 +50,7 @@ def test_diary_crud(
     client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
 ) -> None:
     owner, _, product_id = diary_api_data
-    response = client.post(
-        "/food-entries", headers=owner, json=_payload(product_id)
-    )
+    response = client.post("/food-entries", headers=owner, json=_payload(product_id))
     assert response.status_code == 201
     assert response.headers["Cache-Control"] == "no-store"
     entry = response.json()
@@ -113,9 +107,7 @@ def test_other_user_cannot_access_entry(
     url = f"/food-entries/{entry_id}"
 
     assert client.get(url, headers=other).status_code == 404
-    assert client.patch(
-        url, headers=other, json={"grams": "10"}
-    ).status_code == 404
+    assert client.patch(url, headers=other, json={"grams": "10"}).status_code == 404
     assert client.delete(url, headers=other).status_code == 404
 
     response = client.get(url, headers=owner)
@@ -128,13 +120,14 @@ def test_diary_requires_authentication(client: TestClient, method: str) -> None:
     if method == "POST":
         response = client.post("/food-entries", json=_payload(1))
     elif method == "GET":
-        response = client.get(
-            "/food-entries", params={"start": START, "end": END}
-        )
+        response = client.get("/food-entries", params={"start": START, "end": END})
         assert client.get("/food-entries/1").status_code == 401
-        assert client.get(
-            "/food-entries/summary", params={"start": START, "end": END}
-        ).status_code == 401
+        assert (
+            client.get(
+                "/food-entries/summary", params={"start": START, "end": END}
+            ).status_code
+            == 401
+        )
     elif method == "PATCH":
         response = client.patch("/food-entries/1", json={"grams": "1"})
     else:
@@ -175,9 +168,7 @@ def test_missing_product(
     client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
 ) -> None:
     owner, _, product_id = diary_api_data
-    response = client.post(
-        "/food-entries", headers=owner, json=_payload(2_147_483_647)
-    )
+    response = client.post("/food-entries", headers=owner, json=_payload(2_147_483_647))
     assert response.status_code == 404
     assert response.json() == {"detail": "Product not found"}
 
@@ -292,12 +283,8 @@ def test_diary_pagination_preserves_order_and_owner(
     params = {"start": START, "end": END, "limit": 2}
 
     first = client.get("/food-entries", headers=owner, params=params)
-    second = client.get(
-        "/food-entries", headers=owner, params={**params, "offset": 2}
-    )
-    empty = client.get(
-        "/food-entries", headers=owner, params={**params, "offset": 3}
-    )
+    second = client.get("/food-entries", headers=owner, params={**params, "offset": 2})
+    empty = client.get("/food-entries", headers=owner, params={**params, "offset": 3})
     assert first.status_code == second.status_code == empty.status_code == 200
     assert first.headers["Cache-Control"] == "no-store"
     assert [entry["id"] for entry in first.json()] == ids[:0:-1]
@@ -305,7 +292,8 @@ def test_diary_pagination_preserves_order_and_owner(
     assert empty.json() == []
 
     summary = client.get(
-        "/food-entries/summary", headers=owner,
+        "/food-entries/summary",
+        headers=owner,
         params={"start": START, "end": END},
     )
     assert summary.status_code == 200
@@ -331,7 +319,8 @@ def test_diary_rejects_invalid_pagination(
 ) -> None:
     owner, _, _ = diary_api_data
     response = client.get(
-        "/food-entries", headers=owner,
+        "/food-entries",
+        headers=owner,
         params={"start": START, "end": END, **page},
     )
     assert response.status_code == 422

@@ -14,7 +14,11 @@ from macrotrack.database import engine
 from macrotrack.models.food_entry import FoodEntry
 from macrotrack.models.product import Product
 from macrotrack.models.user import User
-from macrotrack.schemas.food_entry import FoodEntryCreate, FoodEntryRead, FoodEntryUpdate
+from macrotrack.schemas.food_entry import (
+    FoodEntryCreate,
+    FoodEntryRead,
+    FoodEntryUpdate,
+)
 from macrotrack.services.food_entries import create_food_entry, update_food_entry
 
 START = datetime(2026, 12, 14, tzinfo=timezone.utc)

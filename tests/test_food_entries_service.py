@@ -123,9 +123,12 @@ def test_other_user_cannot_read_update_or_delete_entry(
     entry = create_food_entry(db_session, user_id, _data(product_id))
 
     assert get_food_entry(db_session, other_id, entry.id) is None
-    assert update_food_entry(
-        db_session, other_id, entry.id, FoodEntryUpdate(grams=Decimal("1"))
-    ) is None
+    assert (
+        update_food_entry(
+            db_session, other_id, entry.id, FoodEntryUpdate(grams=Decimal("1"))
+        )
+        is None
+    )
     assert not delete_food_entry(db_session, other_id, entry.id)
     assert get_food_entry(db_session, user_id, entry.id) == entry
 
@@ -220,9 +223,9 @@ def test_summary_sums_current_nutrients_and_filters_period_and_owner(
     assert product is not None
     product.calories = Decimal("130")
     db_session.commit()
-    assert summarize_food_entries(
-        db_session, user_id, START, END
-    ).calories == Decimal("340.23373")
+    assert summarize_food_entries(db_session, user_id, START, END).calories == Decimal(
+        "340.23373"
+    )
 
 
 def test_summary_returns_zeros_for_empty_period(
@@ -275,12 +278,12 @@ def test_period_spanning_repeated_dst_hour(
     )
     create_food_entry(db_session, user_id, _data(product_id, end))
 
-    assert [entry.id for entry in list_food_entries(
-        db_session, user_id, start, end
-    )] == [included.id]
-    assert summarize_food_entries(
-        db_session, user_id, start, end
-    ).calories == Decimal("275")
+    assert [
+        entry.id for entry in list_food_entries(db_session, user_id, start, end)
+    ] == [included.id]
+    assert summarize_food_entries(db_session, user_id, start, end).calories == Decimal(
+        "275"
+    )
 
     with pytest.raises(InvalidPeriodError):
         list_food_entries(db_session, user_id, end, start)
@@ -308,18 +311,15 @@ def test_pagination_default_limit_stable_order_and_full_summary(
     assert [entry.id for entry in first + second] == [
         entry.id for entry in reversed(entries)
     ]
-    assert list_food_entries(
-        db_session, user_id, START, END, offset=len(entries)
-    ) == []
-    assert summarize_food_entries(
-        db_session, user_id, START, END
-    ).calories == Decimal("275") * len(entries)
+    assert list_food_entries(db_session, user_id, START, END, offset=len(entries)) == []
+    assert summarize_food_entries(db_session, user_id, START, END).calories == Decimal(
+        "275"
+    ) * len(entries)
 
 
 @pytest.mark.parametrize(
     ("limit", "offset"),
-    [(0, 0), (-1, 0), (MAX_PAGE_SIZE + 1, 0), (1, -1),
-     (1, MAX_PAGE_OFFSET + 1)],
+    [(0, 0), (-1, 0), (MAX_PAGE_SIZE + 1, 0), (1, -1), (1, MAX_PAGE_OFFSET + 1)],
 )
 def test_service_rejects_invalid_pagination(
     db_session: Session,
@@ -329,9 +329,7 @@ def test_service_rejects_invalid_pagination(
 ) -> None:
     user_id, _, _ = diary_data
     with pytest.raises(ValueError):
-        list_food_entries(
-            db_session, user_id, START, END, limit=limit, offset=offset
-        )
+        list_food_entries(db_session, user_id, START, END, limit=limit, offset=offset)
 
 
 def test_update_replaces_product_and_moves_entry_to_next_day(
@@ -368,9 +366,9 @@ def test_update_replaces_product_and_moves_entry_to_next_day(
     assert updated.fat == Decimal("10")
     assert updated.carbs == Decimal("75")
     assert list_food_entries(db_session, user_id, START, END) == []
-    assert summarize_food_entries(
-        db_session, user_id, START, END
-    ).calories == Decimal("0")
+    assert summarize_food_entries(db_session, user_id, START, END).calories == Decimal(
+        "0"
+    )
 
     next_day = END + timedelta(days=1)
     assert list_food_entries(db_session, user_id, END, next_day) == [updated]

@@ -14,7 +14,6 @@ from macrotrack.schemas.food_entry import (
     FoodEntryUpdate,
 )
 
-
 DEFAULT_PAGE_SIZE = 100
 MAX_PAGE_SIZE = 100
 MAX_PAGE_OFFSET = 2_147_483_647
@@ -68,8 +67,7 @@ def _read_entries(
         statement = statement.limit(limit).offset(offset)
 
     return [
-        FoodEntryRead.model_validate(row._mapping)
-        for row in session.execute(statement)
+        FoodEntryRead.model_validate(row._mapping) for row in session.execute(statement)
     ]
 
 
@@ -127,7 +125,9 @@ def summarize_food_entries(
                 "protein"
             ),
             func.coalesce(func.sum(Product.fat * portion), Decimal("0")).label("fat"),
-            func.coalesce(func.sum(Product.carbs * portion), Decimal("0")).label("carbs"),
+            func.coalesce(func.sum(Product.carbs * portion), Decimal("0")).label(
+                "carbs"
+            ),
         )
         .select_from(FoodEntry)
         .join(Product, FoodEntry.product_id == Product.id)
