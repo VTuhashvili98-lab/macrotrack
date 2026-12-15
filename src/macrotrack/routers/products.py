@@ -1,38 +1,34 @@
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, status
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
 from macrotrack.dependencies import DatabaseSession, admin_required
-from macrotrack.models.product import Product
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
+from macrotrack.services import products
+from macrotrack.services.products import ProductInUseError, ProductNameConflictError
 
 ProductId = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
 router = APIRouter(prefix="/products", tags=["Products"])
 
 
+def _not_found() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Product not found",
+    )
+
+
 @router.get("", response_model=list[ProductRead])
-def get_products(
-    session: DatabaseSession,
-) -> list[Product]:
-    return list(session.scalars(select(Product)).all())
+def get_products(session: DatabaseSession) -> list[ProductRead]:
+    return products.list_products(session)
 
 
 @router.get("/{product_id}", response_model=ProductRead)
-def get_product(
-    product_id: ProductId,
-    session: DatabaseSession,
-) -> Product:
-    product = session.get(Product, product_id)
-
+def get_product(product_id: ProductId, session: DatabaseSession) -> ProductRead:
+    product = products.get_product(session, product_id)
     if product is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Product not found",
-        )
-
+        raise _not_found()
     return product
 
 
@@ -42,36 +38,13 @@ def get_product(
     status_code=status.HTTP_201_CREATED,
     dependencies=[admin_required],
 )
-def create_product(
-    data: ProductCreate,
-    session: DatabaseSession,
-) -> Product:
-    product = Product(**data.model_dump())
-
-    session.add(product)
-
+def create_product(data: ProductCreate, session: DatabaseSession) -> ProductRead:
     try:
-        session.commit()
-    except IntegrityError as exc:
-        session.rollback()
-
-        constraint_name = getattr(
-            getattr(exc.orig, "diag", None),
-            "constraint_name",
-            None,
-        )
-
-        if constraint_name == "uq_products_name":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Product name already exists",
-            ) from exc
-
-        raise
-
-    session.refresh(product)
-
-    return product
+        return products.create_product(session, data)
+    except ProductNameConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
 
 
 @router.patch(
@@ -80,44 +53,16 @@ def create_product(
     dependencies=[admin_required],
 )
 def update_product(
-    product_id: ProductId,
-    data: ProductUpdate,
-    session: DatabaseSession,
-) -> Product:
-    product = session.get(Product, product_id)
-
-    if product is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Product not found",
-        )
-
-    update_data = data.model_dump(exclude_unset=True)
-
-    for field_name, value in update_data.items():
-        setattr(product, field_name, value)
-
+    product_id: ProductId, data: ProductUpdate, session: DatabaseSession
+) -> ProductRead:
     try:
-        session.commit()
-    except IntegrityError as exc:
-        session.rollback()
-
-        constraint_name = getattr(
-            getattr(exc.orig, "diag", None),
-            "constraint_name",
-            None,
-        )
-
-        if constraint_name == "uq_products_name":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Product name already exists",
-            ) from exc
-
-        raise
-
-    session.refresh(product)
-
+        product = products.update_product(session, product_id, data)
+    except ProductNameConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    if product is None:
+        raise _not_found()
     return product
 
 
@@ -126,31 +71,12 @@ def update_product(
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[admin_required],
 )
-def delete_product(
-    product_id: ProductId,
-    session: DatabaseSession,
-) -> None:
-    product = session.get(Product, product_id)
-
-    if product is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Product not found",
-        )
-
-    session.delete(product)
+def delete_product(product_id: ProductId, session: DatabaseSession) -> None:
     try:
-        session.commit()
-    except IntegrityError as exc:
-        session.rollback()
-        constraint_name = getattr(
-            getattr(exc.orig, "diag", None),
-            "constraint_name",
-            None,
-        )
-        if constraint_name == "food_entries_product_id_fkey":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Product is used in food entries",
-            ) from exc
-        raise
+        deleted = products.delete_product(session, product_id)
+    except ProductInUseError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    if not deleted:
+        raise _not_found()
