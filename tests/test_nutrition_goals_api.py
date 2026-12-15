@@ -46,7 +46,9 @@ def test_goal_crud(
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     updated = response.json()
-    assert all(Decimal(updated[key]) == Decimal(value) for key, value in UPDATED.items())
+    assert all(
+        Decimal(updated[key]) == Decimal(value) for key, value in UPDATED.items()
+    )
     assert updated["created_at"] == goal["created_at"]
     assert client.get(URL, headers=owner).json() == updated
 

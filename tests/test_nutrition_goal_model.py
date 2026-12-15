@@ -41,9 +41,7 @@ def test_nutrition_goal_persists_decimal_values_and_timestamps(
     assert goal.updated_at == goal.created_at
 
 
-def test_only_one_goal_per_user(
-    db_session: Session, goal_user_id: int
-) -> None:
+def test_only_one_goal_per_user(db_session: Session, goal_user_id: int) -> None:
     db_session.add(_goal(goal_user_id))
     db_session.flush()
 
@@ -58,16 +56,17 @@ def test_goal_requires_existing_user(db_session: Session) -> None:
         db_session.flush()
 
 
-def test_deleting_user_cascades_to_goal(
-    db_session: Session, goal_user_id: int
-) -> None:
+def test_deleting_user_cascades_to_goal(db_session: Session, goal_user_id: int) -> None:
     db_session.add(_goal(goal_user_id))
     db_session.flush()
     db_session.execute(delete(User).where(User.id == goal_user_id))
 
-    assert db_session.scalar(
-        select(NutritionGoal).where(NutritionGoal.user_id == goal_user_id)
-    ) is None
+    assert (
+        db_session.scalar(
+            select(NutritionGoal).where(NutritionGoal.user_id == goal_user_id)
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(

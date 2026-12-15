@@ -43,8 +43,12 @@ def test_progress_lifecycle(
     progress_users: tuple[dict[str, str], dict[str, str], int],
 ) -> None:
     owner, other, product_id = progress_users
-    assert client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
-    assert client.put("/nutrition-goals", headers=other, json=TARGETS).status_code == 200
+    assert (
+        client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    )
+    assert (
+        client.put("/nutrition-goals", headers=other, json=TARGETS).status_code == 200
+    )
 
     for headers, eaten_at in [
         (owner, "2026-12-14T21:00:00Z"),
@@ -110,7 +114,9 @@ def test_empty_day(
     progress_users: tuple[dict[str, str], dict[str, str], int],
 ) -> None:
     owner, _, _ = progress_users
-    assert client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    assert (
+        client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    )
     response = client.get(URL, headers=owner, params=PARAMS)
     assert response.status_code == 200
     for nutrient, target in TARGETS.items():
@@ -128,7 +134,9 @@ def test_missing_goal(
     progress_users: tuple[dict[str, str], dict[str, str], int],
 ) -> None:
     owner, other, _ = progress_users
-    assert client.put("/nutrition-goals", headers=other, json=TARGETS).status_code == 200
+    assert (
+        client.put("/nutrition-goals", headers=other, json=TARGETS).status_code == 200
+    )
     response = client.get(URL, headers=owner, params=PARAMS)
     assert response.status_code == 404
     assert response.json() == {"detail": "Nutrition goal not found"}
@@ -163,7 +171,9 @@ def test_invalid_parameters(
     params: dict[str, str],
 ) -> None:
     owner, _, _ = progress_users
-    assert client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    assert (
+        client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    )
     response = client.get(URL, headers=owner, params=params)
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
@@ -178,7 +188,9 @@ def test_daylight_saving(
     hours: int,
 ) -> None:
     owner, _, _ = progress_users
-    assert client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    assert (
+        client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    )
     response = client.get(
         URL, headers=owner, params={"day": day, "timezone_name": "America/New_York"}
     )

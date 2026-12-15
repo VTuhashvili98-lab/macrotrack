@@ -1,17 +1,44 @@
 from decimal import Decimal
-from typing import Self
+from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
+
+
+def _reject_nul(value: object) -> object:
+    if isinstance(value, str) and "\x00" in value:
+        raise ValueError("Text must not contain NUL characters")
+    return value
+
+
+def normalize_product_text(value: object) -> object:
+    value = _reject_nul(value)
+    if isinstance(value, str):
+        return " ".join(value.split())
+    return value
+
+
+ProductName = Annotated[
+    str, Field(min_length=1, max_length=200), BeforeValidator(normalize_product_text)
+]
+
+
+ProductBrand = Annotated[str, Field(max_length=100), BeforeValidator(_reject_nul)]
+
+
+ProductNutrient = Annotated[Decimal, Field(ge=0, max_digits=8, decimal_places=2)]
 
 
 class ProductCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    brand: str | None = Field(default=None, max_length=100)
+    model_config = ConfigDict(extra="forbid")
 
-    calories: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
-    protein: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
-    fat: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
-    carbs: Decimal = Field(ge=0, max_digits=8, decimal_places=2)
+    name: ProductName
+    brand: ProductBrand | None = None
+
+    calories: ProductNutrient
+    protein: ProductNutrient
+    fat: ProductNutrient
+    carbs: ProductNutrient
 
 
 class ProductRead(BaseModel):
@@ -26,14 +53,30 @@ class ProductRead(BaseModel):
     carbs: Decimal
 
 
-class ProductUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    brand: str | None = Field(default=None, max_length=100)
+def _remove_null_defaults(schema: object) -> None:
+    if not isinstance(schema, dict):
+        return
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        for field in ("name", "calories", "protein", "fat", "carbs"):
+            property_schema = properties.get(field)
+            if isinstance(property_schema, dict):
+                property_schema.pop("default", None)
 
-    calories: Decimal | None = Field(default=None, ge=0, max_digits=8, decimal_places=2)
-    protein: Decimal | None = Field(default=None, ge=0, max_digits=8, decimal_places=2)
-    fat: Decimal | None = Field(default=None, ge=0, max_digits=8, decimal_places=2)
-    carbs: Decimal | None = Field(default=None, ge=0, max_digits=8, decimal_places=2)
+
+class ProductUpdate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra=_remove_null_defaults,
+    )
+
+    name: ProductName | SkipJsonSchema[None] = None
+    brand: ProductBrand | None = None
+
+    calories: ProductNutrient | SkipJsonSchema[None] = None
+    protein: ProductNutrient | SkipJsonSchema[None] = None
+    fat: ProductNutrient | SkipJsonSchema[None] = None
+    carbs: ProductNutrient | SkipJsonSchema[None] = None
 
     @model_validator(mode="after")
     def validate_null_values(self) -> Self:

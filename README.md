@@ -39,13 +39,13 @@ databases, database migrations, automated testing, and continuous integration.
 **Product Catalog**
 
 - Create products with nutritional information.
-- Retrieve all products.
+- Retrieve products with bounded pagination, stable sorting, and name search.
 - Retrieve an individual product by ID.
 - Partially update an existing product.
 - Delete products.
 - Store nutritional values per 100 grams.
 - Support an optional product brand.
-- Enforce unique product names.
+- Normalize product names and enforce case-insensitive uniqueness in PostgreSQL.
 - Validate nutritional values and product identifiers.
 
 **User Registration**
@@ -263,7 +263,7 @@ Successful response:
 
 | Method | Endpoint                 | Description              | Access |
 |--------|--------------------------|--------------------------|--------|
-| GET    | `/products`              | Retrieve all products    | Public |
+| GET    | `/products`              | List/search products     | Public |
 | GET    | `/products/{product_id}` | Retrieve a product by ID | Public |
 | POST   | `/products`              | Create a product         | Admin  |
 | PATCH  | `/products/{product_id}` | Update a product         | Admin  |
@@ -276,14 +276,17 @@ Each product contains the following fields:
 | Field      | Type           | Description                      |
 |------------|----------------|----------------------------------|
 | `id`       | Integer        | Unique product identifier        |
-| `name`     | String         | Unique product name              |
+| `name`     | String         | Case-insensitive unique name     |
 | `brand`    | String or null | Optional brand                   |
 | `calories` | Decimal        | Kilocalories per 100 g           |
 | `protein`  | Decimal        | Protein in grams per 100 g       |
 | `fat`      | Decimal        | Fat in grams per 100 g           |
 | `carbs`    | Decimal        | Carbohydrates in grams per 100 g |
 
-All nutritional values must be non-negative.
+All nutritional values must be non-negative, at most 999999.99, and have at most two decimal places.
+POST and PATCH reject unknown fields. Product names are normalized by trimming and collapsing whitespace,
+while preserving capitalization. Blank names and NUL characters in names, brands, and search are rejected. PATCH permits explicit null only for brand.
+Duplicate names (regardless of case) and deletion of referenced products return 409 Conflict.
 
 ### Example: Create a Product
 
@@ -317,8 +320,22 @@ A successful creation returns HTTP `201 Created` and the created product.
 **Request**
 
 ```http
-GET /products
+GET /products?search=oat&limit=20&offset=0
 ```
+
+| Parameter | Description |
+|---|---|
+| `search` | Optional case-insensitive literal substring of the name, 1–200 characters, not blank |
+| `limit` | Page size, 1–100; default 100 |
+| `offset` | Matching rows to skip, 0–2147483647; default 0 |
+
+Results are sorted by lower(name), then id, and returned as a JSON array. Search precedes pagination.
+Percent, underscore, and slash in search are literal characters, not SQL wildcards. Offset pagination can shift
+when products change between requests. Invalid query parameters return 422.
+
+The product-name migration processes existing names in bounded batches, updating only changed names, and aborts transactionally if blank names or
+case-insensitive duplicates exist. Resolve those conflicts manually before retrying; no products are deleted.
+Downgrading restores the old uniqueness constraint but does not restore original whitespace.
 
 **Example response**
 
@@ -665,7 +682,8 @@ code calls `session.commit()`.
 
 Diary tests also cover owner isolation, invalid portions and periods, product replacement, moving entries
 between days, decimal aggregation, empty summaries, DST transitions, pagination, and concurrent partial updates
-with independent PostgreSQL sessions. Expanded product CRUD coverage remains a future improvement.
+with independent PostgreSQL sessions. Product tests cover CRUD, administrator authorization, name normalization, case-insensitive conflicts,
+referenced-product deletion, validation, pagination, and literal substring search.
 
 Nutrition goal tests cover database constraints, schema validation, atomic upsert, ownership, deletion,
 and API authorization. Progress tests cover decimal calculations, zero targets, exceeded goals,
@@ -742,7 +760,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] Request and response validation
 - [x] Basic automated tests
 - [x] GitHub Actions CI
-- [ ] Expanded integration test coverage
+- [x] Expanded integration test coverage
 
 **Phase 2 — User and Nutrition Management**
 
@@ -766,7 +784,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 **Phase 4 — Future Improvements**
 
 - [ ] Product submission and administrator approval
-- [ ] Product search and filtering
+- [x] Product name search and pagination
 - [x] Transaction-based database test isolation
 - [ ] Expanded test coverage
 - [ ] Additional documentation
