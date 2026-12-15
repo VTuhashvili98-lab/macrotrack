@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 from macrotrack.models.product import Product
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
 
-
 DEFAULT_PAGE_SIZE = 100
 MAX_PAGE_SIZE = 100
 MAX_PAGE_OFFSET = 2_147_483_647
