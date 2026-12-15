@@ -14,20 +14,20 @@ def get_nutrition_goal(session: Session, user_id: int) -> NutritionGoalRead | No
 def upsert_nutrition_goal(
     session: Session, user_id: int, data: NutritionGoalWrite
 ) -> NutritionGoalRead:
-    statement = insert(NutritionGoal).values(
+    insert_statement = insert(NutritionGoal).values(
         user_id=user_id,
         calories=data.calories,
         protein=data.protein,
         fat=data.fat,
         carbs=data.carbs,
     )
-    statement = statement.on_conflict_do_update(
+    statement = insert_statement.on_conflict_do_update(
         index_elements=[NutritionGoal.user_id],
         set_={
-            "calories": statement.excluded.calories,
-            "protein": statement.excluded.protein,
-            "fat": statement.excluded.fat,
-            "carbs": statement.excluded.carbs,
+            "calories": insert_statement.excluded.calories,
+            "protein": insert_statement.excluded.protein,
+            "fat": insert_statement.excluded.fat,
+            "carbs": insert_statement.excluded.carbs,
             "updated_at": func.now(),
         },
     ).returning(NutritionGoal)
