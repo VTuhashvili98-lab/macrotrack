@@ -13,6 +13,7 @@ from macrotrack.services.food_entries import (
     delete_food_entry,
     get_food_entry,
     list_food_entries,
+    summarize_food_entries,
     update_food_entry,
 )
 
@@ -170,3 +171,86 @@ def test_list_rejects_invalid_period(
         list_food_entries(db_session, user_id, END, START)
     with pytest.raises(ValueError):
         list_food_entries(db_session, user_id, START.replace(tzinfo=None), END)
+
+
+def test_summary_sums_current_nutrients_and_filters_period_and_owner(
+    db_session: Session, diary_data: tuple[int, int, int]
+) -> None:
+    user_id, other_id, product_id = diary_data
+    product = Product(
+        name="Diary second product",
+        calories=Decimal("123.45"),
+        protein=Decimal("6.78"),
+        fat=Decimal("2.34"),
+        carbs=Decimal("12.56"),
+    )
+    db_session.add(product)
+    db_session.flush()
+    second_product_id = product.id
+    db_session.commit()
+
+    create_food_entry(db_session, user_id, _data(product_id))
+    create_food_entry(
+        db_session,
+        user_id,
+        FoodEntryCreate(
+            product_id=second_product_id,
+            grams=Decimal("12.34"),
+            eaten_at=END - timedelta(seconds=1),
+        ),
+    )
+    create_food_entry(db_session, user_id, _data(product_id, END))
+    create_food_entry(
+        db_session, user_id, _data(product_id, START - timedelta(seconds=1))
+    )
+    create_food_entry(db_session, other_id, _data(product_id))
+
+    summary = summarize_food_entries(db_session, user_id, START, END)
+    assert summary.calories == Decimal("290.23373")
+    assert summary.protein == Decimal("10.836652")
+    assert summary.fat == Decimal("2.788756")
+    assert summary.carbs == Decimal("54.049904")
+
+    product = db_session.get(Product, product_id)
+    assert product is not None
+    product.calories = Decimal("130")
+    db_session.commit()
+    assert summarize_food_entries(
+        db_session, user_id, START, END
+    ).calories == Decimal("340.23373")
+
+
+def test_summary_returns_zeros_for_empty_period(
+    db_session: Session, diary_data: tuple[int, int, int]
+) -> None:
+    user_id, other_id, product_id = diary_data
+    create_food_entry(db_session, other_id, _data(product_id))
+    create_food_entry(db_session, user_id, _data(product_id, END))
+
+    summary = summarize_food_entries(db_session, user_id, START, END)
+    assert summary.model_dump() == {
+        "calories": Decimal("0"),
+        "protein": Decimal("0"),
+        "fat": Decimal("0"),
+        "carbs": Decimal("0"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (END, START),
+        (START, START),
+        (START.replace(tzinfo=None), END),
+        (START, END.replace(tzinfo=None)),
+    ],
+)
+def test_summary_rejects_invalid_period(
+    db_session: Session,
+    diary_data: tuple[int, int, int],
+    start: datetime,
+    end: datetime,
+) -> None:
+    user_id, _, _ = diary_data
+    with pytest.raises(ValueError):
+        summarize_food_entries(db_session, user_id, start, end)

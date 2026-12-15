@@ -37,6 +37,13 @@ class FoodEntryRead(BaseModel):
     carbs: Decimal
 
 
+class FoodEntrySummary(BaseModel):
+    calories: Decimal
+    protein: Decimal
+    fat: Decimal
+    carbs: Decimal
+
+
 class FoodEntryUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

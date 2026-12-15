@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
@@ -7,6 +8,7 @@ from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
 from macrotrack.schemas.food_entry import (
     FoodEntryCreate,
     FoodEntryRead,
+    FoodEntrySummary,
     FoodEntryUpdate,
 )
 from macrotrack.services.food_entries import (
@@ -15,6 +17,7 @@ from macrotrack.services.food_entries import (
     delete_food_entry,
     get_food_entry,
     list_food_entries,
+    summarize_food_entries,
     update_food_entry,
 )
 
@@ -34,6 +37,15 @@ def _not_found(detail: str) -> HTTPException:
         detail=detail,
         headers={"Cache-Control": "no-store"},
     )
+
+
+def _validate_period(start: datetime, end: datetime) -> None:
+    if start >= end:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Start must be before end",
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 @router.post(
@@ -59,14 +71,19 @@ def list_entries(
     user: CurrentUser,
     session: DatabaseSession,
 ) -> list[FoodEntryRead]:
-    if start >= end:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Start must be before end",
-            headers={"Cache-Control": "no-store"},
-        )
-
+    _validate_period(start, end)
     return list_food_entries(session, user.id, start, end)
+
+
+@router.get("/summary", response_model=FoodEntrySummary)
+def summarize_entries(
+    start: Annotated[AwareDatetime, Query()],
+    end: Annotated[AwareDatetime, Query()],
+    user: CurrentUser,
+    session: DatabaseSession,
+) -> FoodEntrySummary:
+    _validate_period(start, end)
+    return summarize_food_entries(session, user.id, start, end)
 
 
 @router.get("/{entry_id}", response_model=FoodEntryRead)

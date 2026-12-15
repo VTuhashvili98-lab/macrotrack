@@ -1,6 +1,7 @@
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -9,6 +10,7 @@ from macrotrack.models.product import Product
 from macrotrack.schemas.food_entry import (
     FoodEntryCreate,
     FoodEntryRead,
+    FoodEntrySummary,
     FoodEntryUpdate,
 )
 
@@ -65,15 +67,48 @@ def get_food_entry(
     return entries[0] if entries else None
 
 
-def list_food_entries(
-    session: Session, user_id: int, start: datetime, end: datetime
-) -> list[FoodEntryRead]:
+def _validate_period(start: datetime, end: datetime) -> None:
     if start.utcoffset() is None or end.utcoffset() is None:
         raise ValueError("Period boundaries must include a timezone")
     if start >= end:
         raise ValueError("Start must be before end")
 
+
+def list_food_entries(
+    session: Session, user_id: int, start: datetime, end: datetime
+) -> list[FoodEntryRead]:
+    _validate_period(start, end)
     return _read_entries(session, user_id, start=start, end=end)
+
+
+def summarize_food_entries(
+    session: Session, user_id: int, start: datetime, end: datetime
+) -> FoodEntrySummary:
+    _validate_period(start, end)
+    portion = FoodEntry.grams / 100
+
+    statement = (
+        select(
+            func.coalesce(func.sum(Product.calories * portion), Decimal("0")).label(
+                "calories"
+            ),
+            func.coalesce(func.sum(Product.protein * portion), Decimal("0")).label(
+                "protein"
+            ),
+            func.coalesce(func.sum(Product.fat * portion), Decimal("0")).label("fat"),
+            func.coalesce(func.sum(Product.carbs * portion), Decimal("0")).label("carbs"),
+        )
+        .select_from(FoodEntry)
+        .join(Product, FoodEntry.product_id == Product.id)
+        .where(
+            FoodEntry.user_id == user_id,
+            FoodEntry.eaten_at >= start,
+            FoodEntry.eaten_at < end,
+        )
+    )
+
+    result = session.execute(statement).mappings().one()
+    return FoodEntrySummary.model_validate(result)
 
 
 def _get_entry_for_update(
