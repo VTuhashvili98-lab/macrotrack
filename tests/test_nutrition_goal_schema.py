@@ -47,9 +47,7 @@ def test_write_accepts_zero_macronutrient_targets() -> None:
 
 
 def test_write_accepts_numeric_upper_boundary() -> None:
-    goal = NutritionGoalWrite.model_validate(
-        dict.fromkeys(FIELDS, "999999.99")
-    )
+    goal = NutritionGoalWrite.model_validate(dict.fromkeys(FIELDS, "999999.99"))
 
     assert all(value == Decimal("999999.99") for value in goal.model_dump().values())
 

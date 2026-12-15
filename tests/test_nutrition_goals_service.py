@@ -82,11 +82,14 @@ def test_upsert_replaces_all_targets_and_preserves_created_at(
     assert result.updated_at > old_timestamp
     assert get_nutrition_goal(db_session, user_id) == result
     assert cached.calories == Decimal("3000")
-    assert db_session.scalar(
-        select(func.count()).select_from(NutritionGoal).where(
-            NutritionGoal.user_id == user_id
+    assert (
+        db_session.scalar(
+            select(func.count())
+            .select_from(NutritionGoal)
+            .where(NutritionGoal.user_id == user_id)
         )
-    ) == 1
+        == 1
+    )
 
 
 def test_upsert_repeated_request_keeps_one_goal(
@@ -99,11 +102,14 @@ def test_upsert_repeated_request_keeps_one_goal(
 
     assert second.created_at == first.created_at
     assert second.model_dump(include=set(data.model_fields_set)) == data.model_dump()
-    assert db_session.scalar(
-        select(func.count()).select_from(NutritionGoal).where(
-            NutritionGoal.user_id == user_id
+    assert (
+        db_session.scalar(
+            select(func.count())
+            .select_from(NutritionGoal)
+            .where(NutritionGoal.user_id == user_id)
         )
-    ) == 1
+        == 1
+    )
 
 
 def test_goals_are_isolated_by_user(

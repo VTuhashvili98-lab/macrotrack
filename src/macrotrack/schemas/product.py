@@ -23,9 +23,7 @@ ProductName = Annotated[
 ]
 
 
-ProductBrand = Annotated[
-    str, Field(max_length=100), BeforeValidator(_reject_nul)
-]
+ProductBrand = Annotated[str, Field(max_length=100), BeforeValidator(_reject_nul)]
 
 
 ProductNutrient = Annotated[Decimal, Field(ge=0, max_digits=8, decimal_places=2)]

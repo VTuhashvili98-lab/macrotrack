@@ -76,9 +76,10 @@ def test_name_conflicts(client: TestClient, admin: dict[str, str]) -> None:
 def test_invalid_payload(
     client: TestClient, admin: dict[str, str], payload: dict[str, object]
 ) -> None:
-    assert client.post(
-        "/products", headers=admin, json={**DATA, **payload}
-    ).status_code == 422
+    assert (
+        client.post("/products", headers=admin, json={**DATA, **payload}).status_code
+        == 422
+    )
     created = client.post("/products", headers=admin, json=DATA)
     assert created.status_code == 201
     url = f"/products/{created.json()['id']}"
@@ -88,9 +89,12 @@ def test_invalid_payload(
 
 def test_search_and_pagination(client: TestClient, admin: dict[str, str]) -> None:
     for name in ["zebra milk", "Apple milk", "Banana milk", "100% juice", "100x juice"]:
-        assert client.post(
-            "/products", headers=admin, json={**DATA, "name": name}
-        ).status_code == 201
+        assert (
+            client.post(
+                "/products", headers=admin, json={**DATA, "name": name}
+            ).status_code
+            == 201
+        )
     response = client.get("/products", params={"search": "MILK", "limit": 2})
     assert response.status_code == 200
     assert [p["name"] for p in response.json()] == ["Apple milk", "Banana milk"]
@@ -155,7 +159,9 @@ def test_default_page(client: TestClient, db_session: Session) -> None:
     assert response.status_code == 200
     assert len(response.json()) == 100
     assert response.json()[0]["name"] == "Item 000"
-    assert client.get("/products", params={"offset": 100}).json()[0]["name"] == "Item 100"
+    assert (
+        client.get("/products", params={"offset": 100}).json()[0]["name"] == "Item 100"
+    )
 
 
 def test_patch_nutrients_and_whitespace(
@@ -182,16 +188,21 @@ def test_literal_search(
     client: TestClient, admin: dict[str, str], search: str, expected: str
 ) -> None:
     for name in ["Молоко", "a_b", "a/b", "axb"]:
-        assert client.post(
-            "/products", headers=admin, json={**DATA, "name": name}
-        ).status_code == 201
+        assert (
+            client.post(
+                "/products", headers=admin, json={**DATA, "name": name}
+            ).status_code
+            == 201
+        )
     response = client.get("/products", params={"search": search})
     assert response.status_code == 200
     assert [p["name"] for p in response.json()] == [expected]
 
 
 def test_patch_openapi(client: TestClient) -> None:
-    schema = client.get("/openapi.json").json()["components"]["schemas"]["ProductUpdate"]
+    schema = client.get("/openapi.json").json()["components"]["schemas"][
+        "ProductUpdate"
+    ]
     assert not schema.get("required")
     for field in ("name", "calories", "protein", "fat", "carbs"):
         prop = schema["properties"][field]

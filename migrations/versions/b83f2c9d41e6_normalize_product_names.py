@@ -20,8 +20,8 @@ def upgrade() -> None:
     while True:
         statement = sa.text(
             "SELECT id, name FROM products ORDER BY id LIMIT 1000"
-            if last_id is None else
-            "SELECT id, name FROM products WHERE id > :last_id ORDER BY id LIMIT 1000"
+            if last_id is None
+            else "SELECT id, name FROM products WHERE id > :last_id ORDER BY id LIMIT 1000"
         )
         rows = connection.execute(statement, {"last_id": last_id}).all()
         if not rows:
@@ -47,7 +47,9 @@ def upgrade() -> None:
         )
     ).first()
     if duplicate is not None:
-        raise RuntimeError("Resolve duplicate normalized product names before migration")
+        raise RuntimeError(
+            "Resolve duplicate normalized product names before migration"
+        )
 
     op.create_index(
         "uq_products_name_lower", "products", [sa.text("lower(name)")], unique=True

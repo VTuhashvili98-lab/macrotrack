@@ -69,17 +69,14 @@ def list_products(
         if not isinstance(normalized, str) or not normalized or len(search) > 200:
             raise InvalidProductSearchError("Invalid product search")
         search = normalized
-        statement = statement.where(
-            Product.name.icontains(search, autoescape=True)
-        )
+        statement = statement.where(Product.name.icontains(search, autoescape=True))
     statement = (
         statement.order_by(func.lower(Product.name), Product.id)
         .limit(limit)
         .offset(offset)
     )
     return [
-        ProductRead.model_validate(product)
-        for product in session.scalars(statement)
+        ProductRead.model_validate(product) for product in session.scalars(statement)
     ]
 
 
@@ -103,8 +100,10 @@ def update_product(
 ) -> ProductRead | None:
     with _transaction(session):
         product = session.scalar(
-            select(Product).where(Product.id == product_id)
-            .with_for_update().execution_options(populate_existing=True)
+            select(Product)
+            .where(Product.id == product_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if product is None:
             return None
@@ -119,8 +118,10 @@ def update_product(
 def delete_product(session: Session, product_id: int) -> bool:
     with _transaction(session):
         product = session.scalar(
-            select(Product).where(Product.id == product_id)
-            .with_for_update().execution_options(populate_existing=True)
+            select(Product)
+            .where(Product.id == product_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if product is None:
             return False

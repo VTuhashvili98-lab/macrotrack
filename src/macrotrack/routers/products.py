@@ -34,7 +34,9 @@ def get_products(
     search: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
 ) -> list[ProductRead]:
     try:
-        return products.list_products(session, limit=limit, offset=offset, search=search)
+        return products.list_products(
+            session, limit=limit, offset=offset, search=search
+        )
     except InvalidProductSearchError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

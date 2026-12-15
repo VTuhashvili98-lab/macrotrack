@@ -71,15 +71,11 @@ def test_calculate_nutrient_progress(
     )
 
 
-def test_missing_goal(
-    db_session: Session, progress_data: tuple[int, int, int]
-) -> None:
+def test_missing_goal(db_session: Session, progress_data: tuple[int, int, int]) -> None:
     assert get_nutrition_progress(db_session, progress_data[0], DAY, ZONE) is None
 
 
-def test_empty_day(
-    db_session: Session, progress_data: tuple[int, int, int]
-) -> None:
+def test_empty_day(db_session: Session, progress_data: tuple[int, int, int]) -> None:
     owner, _, _ = progress_data
     _set_goal(db_session, owner)
     result = get_nutrition_progress(db_session, owner, DAY, ZONE)
