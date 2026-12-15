@@ -2,12 +2,20 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from macrotrack.routers import auth, food_entries, health, products, users
+from macrotrack.routers import (
+    auth,
+    food_entries,
+    health,
+    nutrition_goals,
+    products,
+    users,
+)
 from macrotrack.services.food_entries import InvalidPeriodError
 
 app = FastAPI()
 app.include_router(food_entries.router)
 app.include_router(health.router)
+app.include_router(nutrition_goals.router)
 app.include_router(products.router)
 app.include_router(users.router)
 app.include_router(auth.router)
