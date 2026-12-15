@@ -15,17 +15,30 @@ def upgrade() -> None:
     connection = op.get_bind()
     # Prevent concurrent writes while validating and normalizing existing names.
     connection.execute(sa.text("LOCK TABLE products IN ACCESS EXCLUSIVE MODE"))
-    rows = connection.execute(sa.text("SELECT id, name FROM products")).all()
-    normalized = [(row.id, " ".join(row.name.split())) for row in rows]
-    if any(not name for _, name in normalized):
-        raise RuntimeError("Resolve blank product names before migration")
-
     op.drop_constraint("uq_products_name", "products", type_="unique")
-    for product_id, name in normalized:
-        connection.execute(
-            sa.text("UPDATE products SET name = :name WHERE id = :id"),
-            {"name": name, "id": product_id},
+    last_id = None
+    while True:
+        statement = sa.text(
+            "SELECT id, name FROM products ORDER BY id LIMIT 1000"
+            if last_id is None else
+            "SELECT id, name FROM products WHERE id > :last_id ORDER BY id LIMIT 1000"
         )
+        rows = connection.execute(statement, {"last_id": last_id}).all()
+        if not rows:
+            break
+        changes = []
+        for row in rows:
+            name = " ".join(row.name.split())
+            if not name:
+                raise RuntimeError("Resolve blank product names before migration")
+            if name != row.name:
+                changes.append({"id": row.id, "name": name})
+        if changes:
+            connection.execute(
+                sa.text("UPDATE products SET name = :name WHERE id = :id"),
+                changes,
+            )
+        last_id = rows[-1].id
 
     duplicate = connection.execute(
         sa.text(

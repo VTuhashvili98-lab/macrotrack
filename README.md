@@ -285,7 +285,7 @@ Each product contains the following fields:
 
 All nutritional values must be non-negative, at most 999999.99, and have at most two decimal places.
 POST and PATCH reject unknown fields. Product names are normalized by trimming and collapsing whitespace,
-while preserving capitalization. Blank names are rejected. PATCH permits explicit null only for brand.
+while preserving capitalization. Blank names and NUL characters in names, brands, and search are rejected. PATCH permits explicit null only for brand.
 Duplicate names (regardless of case) and deletion of referenced products return 409 Conflict.
 
 ### Example: Create a Product
@@ -330,10 +330,10 @@ GET /products?search=oat&limit=20&offset=0
 | `offset` | Matching rows to skip, 0–2147483647; default 0 |
 
 Results are sorted by lower(name), then id, and returned as a JSON array. Search precedes pagination.
-Percent and underscore in search are literal characters, not SQL wildcards. Offset pagination can shift
+Percent, underscore, and slash in search are literal characters, not SQL wildcards. Offset pagination can shift
 when products change between requests. Invalid query parameters return 422.
 
-The product-name migration normalizes existing names and aborts transactionally if blank names or
+The product-name migration processes existing names in bounded batches, updating only changed names, and aborts transactionally if blank names or
 case-insensitive duplicates exist. Resolve those conflicts manually before retrying; no products are deleted.
 Downgrading restores the old uniqueness constraint but does not restore original whitespace.
 

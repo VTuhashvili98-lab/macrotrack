@@ -9,6 +9,7 @@ from macrotrack.services.products import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_OFFSET,
     MAX_PAGE_SIZE,
+    InvalidProductSearchError,
     ProductInUseError,
     ProductNameConflictError,
 )
@@ -32,12 +33,13 @@ def get_products(
     offset: Annotated[int, Query(ge=0, le=MAX_PAGE_OFFSET)] = 0,
     search: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
 ) -> list[ProductRead]:
-    if search is not None and not search.strip():
+    try:
+        return products.list_products(session, limit=limit, offset=offset, search=search)
+    except InvalidProductSearchError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Search must not be blank",
-        )
-    return products.list_products(session, limit=limit, offset=offset, search=search)
+            detail=str(exc),
+        ) from exc
 
 
 @router.get("/{product_id}", response_model=ProductRead)

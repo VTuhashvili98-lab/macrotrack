@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from macrotrack.models.food_entry import FoodEntry
+from macrotrack.models.product import Product
 from macrotrack.models.user import User
 
 DATA = {"name": "Milk", "calories": "60", "protein": "3", "fat": "3", "carbs": "5"}
@@ -59,6 +60,8 @@ def test_name_conflicts(client: TestClient, admin: dict[str, str]) -> None:
     "payload",
     [
         {"id": 1},
+        {"name": "bad\x00name"},
+        {"brand": "bad\x00brand"},
         {"unknown": "value"},
         {"name": "   "},
         {"name": None},
@@ -109,6 +112,7 @@ def test_search_and_pagination(client: TestClient, admin: dict[str, str]) -> Non
         {"offset": -1},
         {"offset": 2147483648},
         {"search": ""},
+        {"search": "bad\x00search"},
         {"search": "   "},
         {"search": "x" * 201},
     ],
@@ -140,3 +144,57 @@ def test_referenced_product(
     assert response.status_code == 409
     assert response.json() == {"detail": "Product is used in food entries"}
     assert client.get(url).status_code == 200
+
+
+def test_default_page(client: TestClient, db_session: Session) -> None:
+    db_session.add_all(
+        [Product(**{**DATA, "name": f"Item {i:03}"}) for i in range(101)]
+    )
+    db_session.commit()
+    response = client.get("/products")
+    assert response.status_code == 200
+    assert len(response.json()) == 100
+    assert response.json()[0]["name"] == "Item 000"
+    assert client.get("/products", params={"offset": 100}).json()[0]["name"] == "Item 100"
+
+
+def test_patch_nutrients_and_whitespace(
+    client: TestClient, admin: dict[str, str]
+) -> None:
+    response = client.post("/products", headers=admin, json=DATA)
+    assert response.status_code == 201
+    url = f"/products/{response.json()['id']}"
+    values = {"calories": "999999.99", "protein": "0", "fat": "1.25", "carbs": "2.50"}
+    response = client.patch(
+        url, headers=admin, json={**values, "name": "  Whole\t\n Milk "}
+    )
+    assert response.status_code == 200
+    assert response.json()["name"] == "Whole Milk"
+    for field, value in values.items():
+        assert Decimal(response.json()[field]) == Decimal(value)
+
+
+@pytest.mark.parametrize(
+    ("search", "expected"),
+    [("МОЛОКО", "Молоко"), ("_", "a_b"), ("/", "a/b")],
+)
+def test_literal_search(
+    client: TestClient, admin: dict[str, str], search: str, expected: str
+) -> None:
+    for name in ["Молоко", "a_b", "a/b", "axb"]:
+        assert client.post(
+            "/products", headers=admin, json={**DATA, "name": name}
+        ).status_code == 201
+    response = client.get("/products", params={"search": search})
+    assert response.status_code == 200
+    assert [p["name"] for p in response.json()] == [expected]
+
+
+def test_patch_openapi(client: TestClient) -> None:
+    schema = client.get("/openapi.json").json()["components"]["schemas"]["ProductUpdate"]
+    assert not schema.get("required")
+    for field in ("name", "calories", "protein", "fat", "carbs"):
+        prop = schema["properties"][field]
+        assert prop.get("type") != "null"
+        assert all(item.get("type") != "null" for item in prop.get("anyOf", []))
+        assert "default" not in prop
