@@ -8,6 +8,7 @@ from macrotrack.models.product import Product
 from macrotrack.models.user import User
 from macrotrack.schemas.food_entry import FoodEntryCreate, FoodEntryUpdate
 from macrotrack.services.food_entries import (
+    InvalidPeriodError,
     ProductNotFoundError,
     create_food_entry,
     delete_food_entry,
@@ -167,9 +168,9 @@ def test_list_rejects_invalid_period(
 ) -> None:
     user_id, _, _ = diary_data
 
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidPeriodError):
         list_food_entries(db_session, user_id, END, START)
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidPeriodError):
         list_food_entries(db_session, user_id, START.replace(tzinfo=None), END)
 
 
@@ -252,5 +253,5 @@ def test_summary_rejects_invalid_period(
     end: datetime,
 ) -> None:
     user_id, _, _ = diary_data
-    with pytest.raises(ValueError):
+    with pytest.raises(InvalidPeriodError):
         summarize_food_entries(db_session, user_id, start, end)

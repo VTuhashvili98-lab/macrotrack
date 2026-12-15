@@ -3,6 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from macrotrack.routers import auth, food_entries, health, products, users
+from macrotrack.services.food_entries import InvalidPeriodError
 
 app = FastAPI()
 app.include_router(food_entries.router)
@@ -25,5 +26,17 @@ async def handle_validation_error(
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={"detail": errors},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.exception_handler(InvalidPeriodError)
+async def handle_invalid_period(
+    _request: Request,
+    exc: InvalidPeriodError,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": str(exc)},
         headers={"Cache-Control": "no-store"},
     )

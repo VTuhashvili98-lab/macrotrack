@@ -15,6 +15,10 @@ from macrotrack.schemas.food_entry import (
 )
 
 
+class InvalidPeriodError(ValueError):
+    pass
+
+
 class ProductNotFoundError(Exception):
     pass
 
@@ -69,9 +73,9 @@ def get_food_entry(
 
 def _validate_period(start: datetime, end: datetime) -> None:
     if start.utcoffset() is None or end.utcoffset() is None:
-        raise ValueError("Period boundaries must include a timezone")
+        raise InvalidPeriodError("Period boundaries must include a timezone")
     if start >= end:
-        raise ValueError("Start must be before end")
+        raise InvalidPeriodError("Start must be before end")
 
 
 def list_food_entries(

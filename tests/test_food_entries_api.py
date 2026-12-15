@@ -163,6 +163,12 @@ def test_invalid_period(
     owner, _, _ = diary_api_data
     response = client.get(path, headers=owner, params=params)
     assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+
+    if params in ({"start": END, "end": START}, {"start": START, "end": START}):
+        assert response.json() == {"detail": "Start must be before end"}
+    else:
+        assert isinstance(response.json()["detail"], list)
 
 
 def test_missing_product(

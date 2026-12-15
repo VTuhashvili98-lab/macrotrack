@@ -1,4 +1,3 @@
-from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
@@ -39,15 +38,6 @@ def _not_found(detail: str) -> HTTPException:
     )
 
 
-def _validate_period(start: datetime, end: datetime) -> None:
-    if start >= end:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Start must be before end",
-            headers={"Cache-Control": "no-store"},
-        )
-
-
 @router.post(
     "",
     response_model=FoodEntryRead,
@@ -71,7 +61,6 @@ def list_entries(
     user: CurrentUser,
     session: DatabaseSession,
 ) -> list[FoodEntryRead]:
-    _validate_period(start, end)
     return list_food_entries(session, user.id, start, end)
 
 
@@ -82,7 +71,6 @@ def summarize_entries(
     user: CurrentUser,
     session: DatabaseSession,
 ) -> FoodEntrySummary:
-    _validate_period(start, end)
     return summarize_food_entries(session, user.id, start, end)
 
 
