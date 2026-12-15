@@ -20,6 +20,7 @@ from macrotrack.auth import (
 from macrotrack.database import get_session
 from macrotrack.models.product import Product
 from macrotrack.models.user import User
+from macrotrack.routers.food_entries import router as food_entries_router
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
 from macrotrack.schemas.token import TokenResponse
 from macrotrack.schemas.user import UserCreate, UserLogin, UserRead
@@ -38,6 +39,7 @@ from macrotrack.tokens import create_access_token
 ProductId = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
 app = FastAPI()
+app.include_router(food_entries_router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -191,7 +193,21 @@ def delete_product(
         )
 
     session.delete(product)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        constraint_name = getattr(
+            getattr(exc.orig, "diag", None),
+            "constraint_name",
+            None,
+        )
+        if constraint_name == "food_entries_product_id_fkey":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Product is used in food entries",
+            ) from exc
+        raise
 
 
 @app.post(
