@@ -7,8 +7,8 @@ carbohydrates.
 
 MacroTrack is currently under active development. The API includes a product catalog with nutritional values per
 100 grams, user registration, token-based authentication, Redis-backed login rate limiting, and a personal food
-diary with automatic nutritional calculations and totals for a selected time period.
-Personal nutrition goals and progress against those goals are not yet implemented.
+diary with automatic nutritional calculations and totals for a selected time period, personal daily nutrition goals,
+and timezone-aware daily progress tracking.
 
 The project also serves as a practical backend development portfolio project, focusing on API design, relational
 databases, database migrations, automated testing, and continuous integration.
@@ -73,13 +73,21 @@ databases, database migrations, automated testing, and continuous integration.
 - Paginate diary entries with bounded `limit` and `offset` parameters.
 - Prevent deletion of products referenced by food entries.
 
+**Nutrition Goals and Progress**
+
+- Create, retrieve, replace, and delete one daily nutrition goal per user.
+- Atomically create or replace goals using PostgreSQL UPSERT.
+- Calculate daily progress for calories, protein, fat, and carbohydrates.
+- Support calendar days in named IANA time zones, including daylight saving transitions.
+- Report consumed amounts, remaining amounts, and completion percentages.
+
 **Authentication and Security**
 
 - Short-lived JWT access tokens and rotating refresh tokens in HttpOnly cookies.
 - SHA-256 hashes of refresh tokens in PostgreSQL; CSRF protection for authentication requests.
 - Redis-backed login rate limiting: five attempts per IP per 60-second fixed window.
 - Centralized validation error handling without raw input or exception context.
-- No-store caching policy for successful diary responses and handled diary validation errors.
+- No-store caching policy for successful diary and nutrition goal responses and handled validation errors.
 
 **Database Management**
 
@@ -99,9 +107,9 @@ databases, database migrations, automated testing, and continuous integration.
 ### Planned
 
 - Refresh-token family management and absolute session expiry.
-- Personal nutrition goals.
 - Optional meal grouping and additional portion units.
-- Daily nutritional progress tracking.
+- Weekly and monthly nutritional progress tracking.
+- Historical nutrition goals.
 - Product submission requests with administrator review.
 
 These features are planned and are not part of the current API.
@@ -121,6 +129,7 @@ macrotrack/
 │   │   ├── auth.py
 │   │   ├── food_entries.py
 │   │   ├── health.py
+│   │   ├── nutrition_goals.py
 │   │   ├── products.py
 │   │   └── users.py
 │   ├── auth.py
@@ -386,7 +395,7 @@ The API key is read from the `ADMIN_API_KEY` environment variable.
 Requests without valid administrator credentials receive HTTP `401 Unauthorized`.
 
 Only product catalog reads and the health check are public GET endpoints. The user profile and all food diary
-endpoints require a valid user access token.
+endpoints, including nutrition goals and progress, require a valid user access token.
 
 This is a separate administrator authentication mechanism for the current MVP.
 
@@ -520,6 +529,94 @@ cannot be deleted; attempting to do so returns `409 Conflict`.
 - Validation errors return `detail` as a list for request validation or a string for an invalid period.
 - Successful diary responses and handled diary validation and not-found errors include `Cache-Control: no-store`.
 
+## Nutrition Goals and Progress API
+
+All endpoints require `Authorization: Bearer ACCESS_TOKEN`. The user ID is derived from the access token.
+
+| Method | Endpoint | Description | Success |
+|---|---|---|---|
+| GET | `/nutrition-goals` | Retrieve the current daily goal | 200 |
+| PUT | `/nutrition-goals` | Create or fully replace the daily goal | 200 |
+| DELETE | `/nutrition-goals` | Delete the current goal | 204 |
+| GET | `/nutrition-goals/progress` | Calculate progress for a calendar day | 200 |
+
+### Set a daily goal
+
+```http
+PUT /nutrition-goals
+Authorization: Bearer ACCESS_TOKEN
+Content-Type: application/json
+```
+
+```json
+{
+  "calories": "3200",
+  "protein": "160",
+  "fat": "90",
+  "carbs": "437.5"
+}
+```
+
+Calories are measured in kcal and macronutrients in grams per day. All four fields are required.
+Calories must be positive; macronutrients may be zero. Each value must be at most 999999.99
+with at most two decimal places. Unknown fields are rejected.
+
+Each user has at most one goal, stored with the user ID as its primary key and foreign key.
+PUT uses an atomic PostgreSQL UPSERT and returns the four targets plus timezone-aware
+`created_at` and `updated_at` timestamps. GET returns the same response structure.
+DELETE returns an empty response body.
+
+### Daily progress
+
+```http
+GET /nutrition-goals/progress?day=2026-12-15&timezone_name=Europe/Moscow
+Authorization: Bearer ACCESS_TOKEN
+```
+
+| Parameter | Description |
+|---|---|
+| `day` | Required calendar date (YYYY-MM-DD) |
+| `timezone_name` | Required IANA time zone name, 1–255 characters |
+
+Example response:
+
+```json
+{
+  "start": "2026-12-15T00:00:00+03:00",
+  "end": "2026-12-16T00:00:00+03:00",
+  "calories": {"target": "3200", "consumed": "1600", "remaining": "1600", "percentage": "50"},
+  "protein": {"target": "160", "consumed": "80", "remaining": "80", "percentage": "50"},
+  "fat": {"target": "90", "consumed": "45", "remaining": "45", "percentage": "50"},
+  "carbs": {"target": "437.5", "consumed": "218.75", "remaining": "218.75", "percentage": "50"}
+}
+```
+
+The service derives local calendar-day boundaries using Python's `ZoneInfo`. The interval is
+half-open: `start <= eaten_at < end`. A day can span 23 or 25 hours during daylight saving transitions.
+The server environment must provide IANA time zone data.
+
+For each nutrient:
+
+- `target`: current daily goal.
+- `consumed`: total from the user's diary for the requested day, independent of pagination.
+- `remaining`: target minus consumed; may be negative.
+- `percentage`: consumed divided by target, multiplied by 100; may exceed 100.
+  A zero target produces JSON `null` instead of a percentage.
+
+An empty diary day returns zero consumption. Decimal values are serialized as strings without a
+guaranteed fixed scale or explicit percentage rounding.
+
+Progress is calculated on demand using existing goals and diary summary services; no separate
+progress table is needed. Historical days are compared against the **current** goal and current
+product nutritional values. Goal history and weekly/monthly progress are not implemented yet.
+
+### Errors
+
+- `401 Unauthorized`: missing or invalid access token.
+- `404 Not Found`: no goal exists for the current user (GET, DELETE, or progress).
+- `422 Unprocessable Content`: invalid goal data, date, or time zone, including skipped calendar days.
+- Successful responses and handled validation and not-found errors include `Cache-Control: no-store`.
+
 ## Testing
 
 MacroTrack uses pytest and FastAPI's TestClient.
@@ -569,6 +666,11 @@ code calls `session.commit()`.
 Diary tests also cover owner isolation, invalid portions and periods, product replacement, moving entries
 between days, decimal aggregation, empty summaries, DST transitions, pagination, and concurrent partial updates
 with independent PostgreSQL sessions. Expanded product CRUD coverage remains a future improvement.
+
+Nutrition goal tests cover database constraints, schema validation, atomic upsert, ownership, deletion,
+and API authorization. Progress tests cover decimal calculations, zero targets, exceeded goals,
+empty days, calendar boundaries, DST transitions, invalid dates and time zones, and end-to-end
+integration with the food diary and goal endpoints.
 
 ### 4. Run Ruff and mypy
 
@@ -649,7 +751,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] User login and token-based authentication
 - [x] Authenticated user profile endpoint
 - [x] User-specific nutrition authorization
-- [ ] Personal calorie and macronutrient goals
+- [x] Personal calorie and macronutrient goals
 
 **Phase 3 — Food Diary**
 
@@ -657,7 +759,9 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] Food entries with quantities in grams
 - [x] Daily calorie and macronutrient totals
 - [x] Paginated diary history
-- [ ] Nutritional progress against personal goals
+- [x] Daily nutritional progress against personal goals
+- [ ] Weekly and monthly nutritional progress
+- [ ] Historical nutrition goals
 
 **Phase 4 — Future Improvements**
 
@@ -673,7 +777,8 @@ This approach helps keep the main branch organized and makes changes easier to r
 **Status: Active development — MVP**
 
 The backend supports the product catalog, user registration, access and refresh tokens, login rate limiting,
-food diary CRUD, and nutritional summaries. Personal goals, progress tracking, and deployment are upcoming.
+food diary CRUD, nutritional summaries, personal daily goals, and daily progress tracking.
+Weekly and monthly progress, historical goals, and deployment are upcoming.
 
 ## Author
 
