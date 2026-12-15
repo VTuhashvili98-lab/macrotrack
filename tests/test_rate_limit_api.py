@@ -14,7 +14,7 @@ def test_login_rate_limit_rejects_before_authentication(
     counter = Mock(return_value=LOGIN_RATE_LIMIT + 1)
     authenticate = Mock(side_effect=AssertionError("Authentication must not run"))
     monkeypatch.setattr("macrotrack.auth.increment_counter", counter)
-    monkeypatch.setattr("macrotrack.main.authenticate_user", authenticate)
+    monkeypatch.setattr("macrotrack.routers.auth.authenticate_user", authenticate)
 
     response = client.post(
         "/auth/login",
@@ -39,7 +39,7 @@ def test_login_rate_limit_fails_closed(
     counter = Mock(side_effect=ConnectionError("Redis unavailable"))
     authenticate = Mock(side_effect=AssertionError("Authentication must not run"))
     monkeypatch.setattr("macrotrack.auth.increment_counter", counter)
-    monkeypatch.setattr("macrotrack.main.authenticate_user", authenticate)
+    monkeypatch.setattr("macrotrack.routers.auth.authenticate_user", authenticate)
 
     response = client.post(
         "/auth/login",

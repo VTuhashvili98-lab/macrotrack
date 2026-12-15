@@ -2,11 +2,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from pydantic import AwareDatetime
-from sqlalchemy.orm import Session
 
-from macrotrack.auth import get_current_user
-from macrotrack.database import get_session
-from macrotrack.models.user import User
+from macrotrack.dependencies import CurrentUser, DatabaseSession
 from macrotrack.schemas.food_entry import (
     FoodEntryCreate,
     FoodEntryRead,
@@ -22,8 +19,6 @@ from macrotrack.services.food_entries import (
 )
 
 EntryId = Annotated[int, Path(ge=1, le=2_147_483_647)]
-CurrentUser = Annotated[User, Depends(get_current_user)]
-DatabaseSession = Annotated[Session, Depends(get_session)]
 
 
 def prevent_caching(response: Response) -> None:

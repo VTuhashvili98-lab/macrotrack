@@ -1,0 +1,23 @@
+from macrotrack.main import app
+
+
+def test_api_route_contract() -> None:
+    expected = {
+        "/health": {"get"},
+        "/products": {"get", "post"},
+        "/products/{product_id}": {"get", "patch", "delete"},
+        "/users": {"post"},
+        "/users/me": {"get"},
+        "/auth/login": {"post"},
+        "/auth/refresh": {"post"},
+        "/auth/logout": {"post"},
+        "/food-entries": {"get", "post"},
+        "/food-entries/{entry_id}": {"get", "patch", "delete"},
+    }
+
+    actual = {
+        path: set(operations)
+        for path, operations in app.openapi()["paths"].items()
+    }
+
+    assert actual == expected
