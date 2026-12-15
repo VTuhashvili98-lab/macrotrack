@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy.orm import Session
@@ -8,6 +9,9 @@ from macrotrack.models.product import Product
 from macrotrack.models.user import User
 from macrotrack.schemas.food_entry import FoodEntryCreate, FoodEntryUpdate
 from macrotrack.services.food_entries import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_OFFSET,
+    MAX_PAGE_SIZE,
     InvalidPeriodError,
     ProductNotFoundError,
     create_food_entry,
@@ -255,3 +259,121 @@ def test_summary_rejects_invalid_period(
     user_id, _, _ = diary_data
     with pytest.raises(InvalidPeriodError):
         summarize_food_entries(db_session, user_id, start, end)
+
+
+def test_period_spanning_repeated_dst_hour(
+    db_session: Session, diary_data: tuple[int, int, int]
+) -> None:
+    user_id, _, product_id = diary_data
+    zone = ZoneInfo("America/New_York")
+    start = datetime(2026, 11, 1, 1, 45, tzinfo=zone, fold=0)
+    end = datetime(2026, 11, 1, 1, 15, tzinfo=zone, fold=1)
+    included = create_food_entry(
+        db_session,
+        user_id,
+        _data(product_id, datetime(2026, 11, 1, 6, tzinfo=timezone.utc)),
+    )
+    create_food_entry(db_session, user_id, _data(product_id, end))
+
+    assert [entry.id for entry in list_food_entries(
+        db_session, user_id, start, end
+    )] == [included.id]
+    assert summarize_food_entries(
+        db_session, user_id, start, end
+    ).calories == Decimal("275")
+
+    with pytest.raises(InvalidPeriodError):
+        list_food_entries(db_session, user_id, end, start)
+    with pytest.raises(InvalidPeriodError):
+        summarize_food_entries(db_session, user_id, end, start)
+
+
+def test_pagination_default_limit_stable_order_and_full_summary(
+    db_session: Session, diary_data: tuple[int, int, int]
+) -> None:
+    user_id, other_id, product_id = diary_data
+    # Identical timestamps exercise the id tie-breaker.
+    entries = [
+        create_food_entry(db_session, user_id, _data(product_id))
+        for _ in range(DEFAULT_PAGE_SIZE + 1)
+    ]
+    create_food_entry(db_session, other_id, _data(product_id))
+    create_food_entry(db_session, user_id, _data(product_id, END))
+
+    first = list_food_entries(db_session, user_id, START, END)
+    second = list_food_entries(
+        db_session, user_id, START, END, offset=DEFAULT_PAGE_SIZE
+    )
+    assert len(first) == DEFAULT_PAGE_SIZE
+    assert [entry.id for entry in first + second] == [
+        entry.id for entry in reversed(entries)
+    ]
+    assert list_food_entries(
+        db_session, user_id, START, END, offset=len(entries)
+    ) == []
+    assert summarize_food_entries(
+        db_session, user_id, START, END
+    ).calories == Decimal("275") * len(entries)
+
+
+@pytest.mark.parametrize(
+    ("limit", "offset"),
+    [(0, 0), (-1, 0), (MAX_PAGE_SIZE + 1, 0), (1, -1),
+     (1, MAX_PAGE_OFFSET + 1)],
+)
+def test_service_rejects_invalid_pagination(
+    db_session: Session,
+    diary_data: tuple[int, int, int],
+    limit: int,
+    offset: int,
+) -> None:
+    user_id, _, _ = diary_data
+    with pytest.raises(ValueError):
+        list_food_entries(
+            db_session, user_id, START, END, limit=limit, offset=offset
+        )
+
+
+def test_update_replaces_product_and_moves_entry_to_next_day(
+    db_session: Session, diary_data: tuple[int, int, int]
+) -> None:
+    user_id, _, product_id = diary_data
+    replacement = Product(
+        name="Diary replacement",
+        calories=Decimal("200"),
+        protein=Decimal("10"),
+        fat=Decimal("4"),
+        carbs=Decimal("30"),
+    )
+    db_session.add(replacement)
+    db_session.flush()
+    replacement_id = replacement.id
+    db_session.commit()
+
+    original = create_food_entry(db_session, user_id, _data(product_id))
+    updated = update_food_entry(
+        db_session,
+        user_id,
+        original.id,
+        FoodEntryUpdate(product_id=replacement_id, eaten_at=END),
+    )
+    assert updated is not None
+    assert updated.id == original.id
+    assert updated.created_at == original.created_at
+    assert updated.product_id == replacement_id
+    assert updated.product_name == "Diary replacement"
+    assert updated.eaten_at == END
+    assert updated.calories == Decimal("500")
+    assert updated.protein == Decimal("25")
+    assert updated.fat == Decimal("10")
+    assert updated.carbs == Decimal("75")
+    assert list_food_entries(db_session, user_id, START, END) == []
+    assert summarize_food_entries(
+        db_session, user_id, START, END
+    ).calories == Decimal("0")
+
+    next_day = END + timedelta(days=1)
+    assert list_food_entries(db_session, user_id, END, next_day) == [updated]
+    assert summarize_food_entries(
+        db_session, user_id, END, next_day
+    ).calories == Decimal("500")

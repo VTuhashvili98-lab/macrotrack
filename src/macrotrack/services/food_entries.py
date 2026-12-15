@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -13,6 +13,11 @@ from macrotrack.schemas.food_entry import (
     FoodEntrySummary,
     FoodEntryUpdate,
 )
+
+
+DEFAULT_PAGE_SIZE = 100
+MAX_PAGE_SIZE = 100
+MAX_PAGE_OFFSET = 2_147_483_647
 
 
 class InvalidPeriodError(ValueError):
@@ -30,6 +35,8 @@ def _read_entries(
     entry_id: int | None = None,
     start: datetime | None = None,
     end: datetime | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[FoodEntryRead]:
     portion = FoodEntry.grams / 100
 
@@ -57,6 +64,8 @@ def _read_entries(
         statement = statement.where(FoodEntry.eaten_at >= start)
     if end is not None:
         statement = statement.where(FoodEntry.eaten_at < end)
+    if limit is not None:
+        statement = statement.limit(limit).offset(offset)
 
     return [
         FoodEntryRead.model_validate(row._mapping)
@@ -74,15 +83,33 @@ def get_food_entry(
 def _validate_period(start: datetime, end: datetime) -> None:
     if start.utcoffset() is None or end.utcoffset() is None:
         raise InvalidPeriodError("Period boundaries must include a timezone")
-    if start >= end:
+    try:
+        start_utc = start.astimezone(timezone.utc)
+        end_utc = end.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise InvalidPeriodError("Period boundaries are out of range") from exc
+    if start_utc >= end_utc:
         raise InvalidPeriodError("Start must be before end")
 
 
 def list_food_entries(
-    session: Session, user_id: int, start: datetime, end: datetime
+    session: Session,
+    user_id: int,
+    start: datetime,
+    end: datetime,
+    *,
+    limit: int = DEFAULT_PAGE_SIZE,
+    offset: int = 0,
 ) -> list[FoodEntryRead]:
     _validate_period(start, end)
-    return _read_entries(session, user_id, start=start, end=end)
+    if not 1 <= limit <= MAX_PAGE_SIZE:
+        raise ValueError("Invalid page size")
+    if not 0 <= offset <= MAX_PAGE_OFFSET:
+        raise ValueError("Invalid page offset")
+
+    return _read_entries(
+        session, user_id, start=start, end=end, limit=limit, offset=offset
+    )
 
 
 def summarize_food_entries(

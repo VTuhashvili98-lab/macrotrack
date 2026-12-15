@@ -11,6 +11,9 @@ from macrotrack.schemas.food_entry import (
     FoodEntryUpdate,
 )
 from macrotrack.services.food_entries import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_OFFSET,
+    MAX_PAGE_SIZE,
     ProductNotFoundError,
     create_food_entry,
     delete_food_entry,
@@ -60,8 +63,12 @@ def list_entries(
     end: Annotated[AwareDatetime, Query()],
     user: CurrentUser,
     session: DatabaseSession,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
+    offset: Annotated[int, Query(ge=0, le=MAX_PAGE_OFFSET)] = 0,
 ) -> list[FoodEntryRead]:
-    return list_food_entries(session, user.id, start, end)
+    return list_food_entries(
+        session, user.id, start, end, limit=limit, offset=offset
+    )
 
 
 @router.get("/summary", response_model=FoodEntrySummary)

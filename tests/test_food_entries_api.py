@@ -281,3 +281,86 @@ def test_summary_returns_zeros_for_empty_period(
         "fat": Decimal("0"),
         "carbs": Decimal("0"),
     }
+
+
+def test_diary_pagination_preserves_order_and_owner(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, other, product_id = diary_api_data
+    ids = [_create_entry(client, owner, product_id) for _ in range(3)]
+    _create_entry(client, other, product_id)
+    params = {"start": START, "end": END, "limit": 2}
+
+    first = client.get("/food-entries", headers=owner, params=params)
+    second = client.get(
+        "/food-entries", headers=owner, params={**params, "offset": 2}
+    )
+    empty = client.get(
+        "/food-entries", headers=owner, params={**params, "offset": 3}
+    )
+    assert first.status_code == second.status_code == empty.status_code == 200
+    assert first.headers["Cache-Control"] == "no-store"
+    assert [entry["id"] for entry in first.json()] == ids[:0:-1]
+    assert [entry["id"] for entry in second.json()] == ids[:1]
+    assert empty.json() == []
+
+    summary = client.get(
+        "/food-entries/summary", headers=owner,
+        params={"start": START, "end": END},
+    )
+    assert summary.status_code == 200
+    assert Decimal(summary.json()["calories"]) == Decimal("825")
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        {"limit": 0},
+        {"limit": -1},
+        {"limit": 101},
+        {"limit": "abc"},
+        {"offset": -1},
+        {"offset": 2_147_483_648},
+        {"offset": "abc"},
+    ],
+)
+def test_diary_rejects_invalid_pagination(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    page: dict[str, int | str],
+) -> None:
+    owner, _, _ = diary_api_data
+    response = client.get(
+        "/food-entries", headers=owner,
+        params={"start": START, "end": END, **page},
+    )
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("path", ["/food-entries", "/food-entries/summary"])
+def test_period_compares_absolute_instants(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    path: str,
+) -> None:
+    owner, _, _ = diary_api_data
+    response = client.get(
+        path,
+        headers=owner,
+        params={
+            "start": "2026-11-01T01:45:00-04:00",
+            "end": "2026-11-01T01:15:00-05:00",
+        },
+    )
+    assert response.status_code == 200
+    response = client.get(
+        path,
+        headers=owner,
+        params={
+            "start": "2026-11-01T01:15:00-05:00",
+            "end": "2026-11-01T01:45:00-04:00",
+        },
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Start must be before end"}
