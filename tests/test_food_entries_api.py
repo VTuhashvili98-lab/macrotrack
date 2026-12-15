@@ -1,0 +1,355 @@
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from macrotrack.models.product import Product
+from macrotrack.models.user import User
+from macrotrack.tokens import create_access_token
+
+START = "2026-12-14T00:00:00+03:00"
+END = "2026-12-15T00:00:00+03:00"
+EATEN_AT = "2026-12-14T09:00:00+03:00"
+
+
+@pytest.fixture
+def diary_api_data(db_session: Session) -> tuple[dict[str, str], dict[str, str], int]:
+    first = User(username="api_diary_first", password_hash="unused")
+    second = User(username="api_diary_second", password_hash="unused")
+    product = Product(
+        name="API diary buckwheat",
+        calories=Decimal("110"),
+        protein=Decimal("4"),
+        fat=Decimal("1"),
+        carbs=Decimal("21"),
+    )
+    db_session.add_all([first, second, product])
+    db_session.flush()
+    first_id, second_id, product_id = first.id, second.id, product.id
+    db_session.commit()
+
+    return (
+        {"Authorization": f"Bearer {create_access_token(first_id)}"},
+        {"Authorization": f"Bearer {create_access_token(second_id)}"},
+        product_id,
+    )
+
+
+def _payload(product_id: int, eaten_at: str = EATEN_AT) -> dict[str, int | str]:
+    return {"product_id": product_id, "grams": "250", "eaten_at": eaten_at}
+
+
+def _create_entry(client: TestClient, headers: dict[str, str], product_id: int) -> int:
+    response = client.post("/food-entries", headers=headers, json=_payload(product_id))
+    assert response.status_code == 201
+    return int(response.json()["id"])
+
+
+def test_diary_crud(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, _, product_id = diary_api_data
+    response = client.post("/food-entries", headers=owner, json=_payload(product_id))
+    assert response.status_code == 201
+    assert response.headers["Cache-Control"] == "no-store"
+    entry = response.json()
+    assert entry["product_id"] == product_id
+    assert entry["product_name"] == "API diary buckwheat"
+    assert Decimal(entry["calories"]) == Decimal("275")
+    assert Decimal(entry["protein"]) == Decimal("10")
+    assert Decimal(entry["fat"]) == Decimal("2.5")
+    assert Decimal(entry["carbs"]) == Decimal("52.5")
+
+    url = f"/food-entries/{entry['id']}"
+    response = client.get(url, headers=owner)
+    assert response.status_code == 200
+    assert response.json() == entry
+    assert response.headers["Cache-Control"] == "no-store"
+
+    response = client.patch(url, headers=owner, json={"grams": "125"})
+    assert response.status_code == 200
+    assert Decimal(response.json()["calories"]) == Decimal("137.5")
+    assert response.json()["created_at"] == entry["created_at"]
+
+    response = client.delete(url, headers=owner)
+    assert response.status_code == 204
+    assert response.content == b""
+    assert client.get(url, headers=owner).status_code == 404
+
+
+def test_list_only_owned_entries_in_period(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, other, product_id = diary_api_data
+    entry_id = _create_entry(client, owner, product_id)
+    _create_entry(client, other, product_id)
+    response = client.post(
+        "/food-entries", headers=owner, json=_payload(product_id, END)
+    )
+    assert response.status_code == 201
+
+    response = client.get(
+        "/food-entries",
+        headers=owner,
+        params={"start": START, "end": END},
+    )
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert [entry["id"] for entry in response.json()] == [entry_id]
+
+
+def test_other_user_cannot_access_entry(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, other, product_id = diary_api_data
+    entry_id = _create_entry(client, owner, product_id)
+    url = f"/food-entries/{entry_id}"
+
+    assert client.get(url, headers=other).status_code == 404
+    assert client.patch(url, headers=other, json={"grams": "10"}).status_code == 404
+    assert client.delete(url, headers=other).status_code == 404
+
+    response = client.get(url, headers=owner)
+    assert response.status_code == 200
+    assert Decimal(response.json()["grams"]) == Decimal("250")
+
+
+@pytest.mark.parametrize("method", ["POST", "GET", "PATCH", "DELETE"])
+def test_diary_requires_authentication(client: TestClient, method: str) -> None:
+    if method == "POST":
+        response = client.post("/food-entries", json=_payload(1))
+    elif method == "GET":
+        response = client.get("/food-entries", params={"start": START, "end": END})
+        assert client.get("/food-entries/1").status_code == 401
+        assert (
+            client.get(
+                "/food-entries/summary", params={"start": START, "end": END}
+            ).status_code
+            == 401
+        )
+    elif method == "PATCH":
+        response = client.patch("/food-entries/1", json={"grams": "1"})
+    else:
+        response = client.delete("/food-entries/1")
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("path", ["/food-entries", "/food-entries/summary"])
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"start": START},
+        {"start": END, "end": START},
+        {"start": START, "end": START},
+        {"start": "2026-12-14T00:00:00", "end": END},
+    ],
+)
+def test_invalid_period(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    params: dict[str, str],
+    path: str,
+) -> None:
+    owner, _, _ = diary_api_data
+    response = client.get(path, headers=owner, params=params)
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+
+    if params in ({"start": END, "end": START}, {"start": START, "end": START}):
+        assert response.json() == {"detail": "Start must be before end"}
+    else:
+        assert isinstance(response.json()["detail"], list)
+
+
+def test_missing_product(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, _, product_id = diary_api_data
+    response = client.post("/food-entries", headers=owner, json=_payload(2_147_483_647))
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Product not found"}
+
+    entry_id = _create_entry(client, owner, product_id)
+    response = client.patch(
+        f"/food-entries/{entry_id}",
+        headers=owner,
+        json={"product_id": 2_147_483_647},
+    )
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Product not found"}
+
+
+def test_invalid_data_and_id(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, _, product_id = diary_api_data
+    response = client.post(
+        "/food-entries", headers=owner, json={**_payload(product_id), "user_id": 42}
+    )
+    assert response.status_code == 422
+    assert client.get("/food-entries/0", headers=owner).status_code == 422
+
+    entry_id = _create_entry(client, owner, product_id)
+    response = client.patch(
+        f"/food-entries/{entry_id}", headers=owner, json={"grams": None}
+    )
+    assert response.status_code == 422
+
+
+def test_product_used_in_diary_cannot_be_deleted(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner, _, product_id = diary_api_data
+    monkeypatch.setenv("ADMIN_API_KEY", "diary-test-admin-key")
+    admin = {"Authorization": "Bearer diary-test-admin-key"}
+    entry_id = _create_entry(client, owner, product_id)
+
+    response = client.delete(f"/products/{product_id}", headers=admin)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Product is used in food entries"}
+    assert client.get(f"/food-entries/{entry_id}", headers=owner).status_code == 200
+
+    assert client.delete(f"/food-entries/{entry_id}", headers=owner).status_code == 204
+    assert client.delete(f"/products/{product_id}", headers=admin).status_code == 204
+
+
+def test_summary_returns_only_owned_nutrients_in_period(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, other, product_id = diary_api_data
+    _create_entry(client, owner, product_id)
+    _create_entry(client, other, product_id)
+
+    # The UTC instant is exactly the start of the requested +03:00 day.
+    response = client.post(
+        "/food-entries",
+        headers=owner,
+        json={
+            **_payload(product_id, "2026-12-13T21:00:00Z"),
+            "grams": "125.25",
+        },
+    )
+    assert response.status_code == 201
+    response = client.post(
+        "/food-entries", headers=owner, json=_payload(product_id, END)
+    )
+    assert response.status_code == 201
+
+    response = client.get(
+        "/food-entries/summary",
+        headers=owner,
+        params={"start": START, "end": END},
+    )
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert {key: Decimal(value) for key, value in response.json().items()} == {
+        "calories": Decimal("412.775"),
+        "protein": Decimal("15.01"),
+        "fat": Decimal("3.7525"),
+        "carbs": Decimal("78.8025"),
+    }
+
+
+def test_summary_returns_zeros_for_empty_period(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, other, product_id = diary_api_data
+    _create_entry(client, other, product_id)
+    response = client.get(
+        "/food-entries/summary",
+        headers=owner,
+        params={"start": START, "end": END},
+    )
+    assert response.status_code == 200
+    assert {key: Decimal(value) for key, value in response.json().items()} == {
+        "calories": Decimal("0"),
+        "protein": Decimal("0"),
+        "fat": Decimal("0"),
+        "carbs": Decimal("0"),
+    }
+
+
+def test_diary_pagination_preserves_order_and_owner(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, other, product_id = diary_api_data
+    ids = [_create_entry(client, owner, product_id) for _ in range(3)]
+    _create_entry(client, other, product_id)
+    params = {"start": START, "end": END, "limit": 2}
+
+    first = client.get("/food-entries", headers=owner, params=params)
+    second = client.get("/food-entries", headers=owner, params={**params, "offset": 2})
+    empty = client.get("/food-entries", headers=owner, params={**params, "offset": 3})
+    assert first.status_code == second.status_code == empty.status_code == 200
+    assert first.headers["Cache-Control"] == "no-store"
+    assert [entry["id"] for entry in first.json()] == ids[:0:-1]
+    assert [entry["id"] for entry in second.json()] == ids[:1]
+    assert empty.json() == []
+
+    summary = client.get(
+        "/food-entries/summary",
+        headers=owner,
+        params={"start": START, "end": END},
+    )
+    assert summary.status_code == 200
+    assert Decimal(summary.json()["calories"]) == Decimal("825")
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        {"limit": 0},
+        {"limit": -1},
+        {"limit": 101},
+        {"limit": "abc"},
+        {"offset": -1},
+        {"offset": 2_147_483_648},
+        {"offset": "abc"},
+    ],
+)
+def test_diary_rejects_invalid_pagination(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    page: dict[str, int | str],
+) -> None:
+    owner, _, _ = diary_api_data
+    response = client.get(
+        "/food-entries",
+        headers=owner,
+        params={"start": START, "end": END, **page},
+    )
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("path", ["/food-entries", "/food-entries/summary"])
+def test_period_compares_absolute_instants(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    path: str,
+) -> None:
+    owner, _, _ = diary_api_data
+    response = client.get(
+        path,
+        headers=owner,
+        params={
+            "start": "2026-11-01T01:45:00-04:00",
+            "end": "2026-11-01T01:15:00-05:00",
+        },
+    )
+    assert response.status_code == 200
+    response = client.get(
+        path,
+        headers=owner,
+        params={
+            "start": "2026-11-01T01:15:00-05:00",
+            "end": "2026-11-01T01:45:00-04:00",
+        },
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Start must be before end"}

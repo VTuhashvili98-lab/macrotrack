@@ -1,0 +1,223 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from macrotrack.models.food_entry import FoodEntry
+from macrotrack.models.product import Product
+from macrotrack.schemas.food_entry import (
+    FoodEntryCreate,
+    FoodEntryRead,
+    FoodEntrySummary,
+    FoodEntryUpdate,
+)
+
+DEFAULT_PAGE_SIZE = 100
+MAX_PAGE_SIZE = 100
+MAX_PAGE_OFFSET = 2_147_483_647
+
+
+class InvalidPeriodError(ValueError):
+    pass
+
+
+class ProductNotFoundError(Exception):
+    pass
+
+
+def _read_entries(
+    session: Session,
+    user_id: int,
+    *,
+    entry_id: int | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[FoodEntryRead]:
+    portion = FoodEntry.grams / 100
+
+    statement = (
+        select(
+            FoodEntry.id,
+            FoodEntry.product_id,
+            Product.name.label("product_name"),
+            FoodEntry.grams,
+            FoodEntry.eaten_at,
+            FoodEntry.created_at,
+            (Product.calories * portion).label("calories"),
+            (Product.protein * portion).label("protein"),
+            (Product.fat * portion).label("fat"),
+            (Product.carbs * portion).label("carbs"),
+        )
+        .join(Product, FoodEntry.product_id == Product.id)
+        .where(FoodEntry.user_id == user_id)
+        .order_by(FoodEntry.eaten_at.desc(), FoodEntry.id.desc())
+    )
+
+    if entry_id is not None:
+        statement = statement.where(FoodEntry.id == entry_id)
+    if start is not None:
+        statement = statement.where(FoodEntry.eaten_at >= start)
+    if end is not None:
+        statement = statement.where(FoodEntry.eaten_at < end)
+    if limit is not None:
+        statement = statement.limit(limit).offset(offset)
+
+    return [
+        FoodEntryRead.model_validate(row._mapping) for row in session.execute(statement)
+    ]
+
+
+def get_food_entry(
+    session: Session, user_id: int, entry_id: int
+) -> FoodEntryRead | None:
+    entries = _read_entries(session, user_id, entry_id=entry_id)
+    return entries[0] if entries else None
+
+
+def _validate_period(start: datetime, end: datetime) -> None:
+    if start.utcoffset() is None or end.utcoffset() is None:
+        raise InvalidPeriodError("Period boundaries must include a timezone")
+    try:
+        start_utc = start.astimezone(timezone.utc)
+        end_utc = end.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise InvalidPeriodError("Period boundaries are out of range") from exc
+    if start_utc >= end_utc:
+        raise InvalidPeriodError("Start must be before end")
+
+
+def list_food_entries(
+    session: Session,
+    user_id: int,
+    start: datetime,
+    end: datetime,
+    *,
+    limit: int = DEFAULT_PAGE_SIZE,
+    offset: int = 0,
+) -> list[FoodEntryRead]:
+    _validate_period(start, end)
+    if not 1 <= limit <= MAX_PAGE_SIZE:
+        raise ValueError("Invalid page size")
+    if not 0 <= offset <= MAX_PAGE_OFFSET:
+        raise ValueError("Invalid page offset")
+
+    return _read_entries(
+        session, user_id, start=start, end=end, limit=limit, offset=offset
+    )
+
+
+def summarize_food_entries(
+    session: Session, user_id: int, start: datetime, end: datetime
+) -> FoodEntrySummary:
+    _validate_period(start, end)
+    portion = FoodEntry.grams / 100
+
+    statement = (
+        select(
+            func.coalesce(func.sum(Product.calories * portion), Decimal("0")).label(
+                "calories"
+            ),
+            func.coalesce(func.sum(Product.protein * portion), Decimal("0")).label(
+                "protein"
+            ),
+            func.coalesce(func.sum(Product.fat * portion), Decimal("0")).label("fat"),
+            func.coalesce(func.sum(Product.carbs * portion), Decimal("0")).label(
+                "carbs"
+            ),
+        )
+        .select_from(FoodEntry)
+        .join(Product, FoodEntry.product_id == Product.id)
+        .where(
+            FoodEntry.user_id == user_id,
+            FoodEntry.eaten_at >= start,
+            FoodEntry.eaten_at < end,
+        )
+    )
+
+    result = session.execute(statement).mappings().one()
+    return FoodEntrySummary.model_validate(result)
+
+
+def _get_entry_for_update(
+    session: Session, user_id: int, entry_id: int
+) -> FoodEntry | None:
+    return session.scalar(
+        select(FoodEntry)
+        .where(FoodEntry.id == entry_id, FoodEntry.user_id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def _save_entry(session: Session, entry: FoodEntry) -> FoodEntryRead:
+    try:
+        session.flush()
+
+        result = get_food_entry(session, entry.user_id, entry.id)
+        if result is None:
+            raise RuntimeError("Saved food entry could not be read")
+
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        constraint_name = getattr(
+            getattr(exc.orig, "diag", None),
+            "constraint_name",
+            None,
+        )
+        if constraint_name == "food_entries_product_id_fkey":
+            raise ProductNotFoundError("Product not found") from exc
+        raise
+    except Exception:
+        session.rollback()
+        raise
+
+    return result
+
+
+def create_food_entry(
+    session: Session, user_id: int, data: FoodEntryCreate
+) -> FoodEntryRead:
+    entry = FoodEntry(
+        user_id=user_id,
+        product_id=data.product_id,
+        grams=data.grams,
+        eaten_at=data.eaten_at,
+    )
+    session.add(entry)
+    return _save_entry(session, entry)
+
+
+def update_food_entry(
+    session: Session, user_id: int, entry_id: int, data: FoodEntryUpdate
+) -> FoodEntryRead | None:
+    entry = _get_entry_for_update(session, user_id, entry_id)
+    if entry is None:
+        return None
+
+    if data.product_id is not None:
+        entry.product_id = data.product_id
+    if data.grams is not None:
+        entry.grams = data.grams
+    if data.eaten_at is not None:
+        entry.eaten_at = data.eaten_at
+
+    return _save_entry(session, entry)
+
+
+def delete_food_entry(session: Session, user_id: int, entry_id: int) -> bool:
+    entry = _get_entry_for_update(session, user_id, entry_id)
+    if entry is None:
+        return False
+
+    session.delete(entry)
+    try:
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return True

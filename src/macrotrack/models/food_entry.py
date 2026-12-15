@@ -1,0 +1,45 @@
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Numeric, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from macrotrack.models.base import Base
+
+
+class FoodEntry(Base):
+    __tablename__ = "food_entries"
+
+    __table_args__ = (
+        CheckConstraint(
+            "grams > 0 AND grams <= 999999.99",
+            name="ck_food_entries_grams_valid",
+        ),
+        Index("ix_food_entries_user_id_eaten_at", "user_id", "eaten_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+
+    grams: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False)
+
+    eaten_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )

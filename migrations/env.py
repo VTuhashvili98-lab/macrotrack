@@ -5,7 +5,8 @@ from alembic import context
 from macrotrack.database import engine
 from macrotrack.models.base import Base
 
-# Import Product to register its table in Base.metadata.
+# Import models to register their tables in Base.metadata.
+from macrotrack.models.food_entry import FoodEntry  # noqa: F401
 from macrotrack.models.product import Product  # noqa: F401
 from macrotrack.models.token import RefreshToken  # noqa: F401
 from macrotrack.models.user import User  # noqa: F401
