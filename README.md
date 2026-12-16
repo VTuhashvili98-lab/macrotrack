@@ -91,7 +91,7 @@ databases, database migrations, automated testing, and continuous integration.
 - SHA-256 hashes of refresh tokens in PostgreSQL; CSRF protection for authentication requests.
 - Redis-backed login rate limiting: five attempts per IP per 60-second fixed window by default.
 - Centralized validation error handling without raw input or exception context.
-- No-store caching policy for successful diary and nutrition goal responses and handled validation errors.
+- Successful user, diary, recipe, favorites, analytics and goal responses use `Cache-Control: no-store`. Handled HTTP and validation errors use the same policy.
 
 **Database Management**
 
@@ -139,6 +139,7 @@ macrotrack/
 │   │   ├── nutrition_analytics.py
 │   │   ├── nutrition_goals.py
 │   │   ├── products.py
+│   │   ├── recipes.py
 │   │   └── users.py
 │   ├── auth.py
 │   ├── config.py          # Centralized application configuration
@@ -166,8 +167,10 @@ users or administrators, and apply authentication policies. Pydantic schemas val
 serialize responses. Service functions implement business rules and SQL queries using SQLAlchemy models
 and PostgreSQL; Redis stores the temporary login rate-limit counters.
 
-Each request uses its own SQLAlchemy session via `get_session()`. Write operations explicitly commit their
-transactions; the session dependency closes the session rather than implicitly committing it. Application
+Each request uses its own SQLAlchemy session via `get_session()`. The outer write operation uses
+`write_transaction(session)` to commit once or roll back on failure, including a failed commit.
+The helper accepts an existing transaction started by a read. Do not nest it. Token helpers
+participate in the transaction owned by the authentication route. Session cleanup never commits. Application
 and test session factories share `expire_on_commit=False`. Tests use separate PostgreSQL and Redis databases.
 
 Configuration is centralized in `config.py`. Immutable, validated settings are cached per process; secrets
@@ -224,7 +227,7 @@ All deployment settings are defined and validated in `src/macrotrack/config.py` 
 Settings are grouped into database, Redis, and authentication configuration. Environment variables override
 values from the project-root `.env` file; unspecified optional settings use the defaults below.
 Run the application and migrations from the project root, and restart the application after changing configuration.
-The API rejects missing required settings, blank secrets, invalid ports, timeouts and authentication limits at startup.
+The API rejects missing required settings, short or identical secrets, invalid ports, timeouts and authentication limits at startup.
 Alembic only requires the database settings.
 
 | Environment variable | Default | Purpose |
@@ -238,8 +241,8 @@ Alembic only requires the database settings.
 | `REDIS_PORT` | `6379` | Redis port (1–65535) |
 | `REDIS_CONNECT_TIMEOUT` | `1.0` | Positive connection timeout in seconds |
 | `REDIS_SOCKET_TIMEOUT` | `1.0` | Positive socket timeout in seconds |
-| `JWT_SECRET_KEY` | Required | JWT signing secret |
-| `ADMIN_API_KEY` | Required | Administrator bearer key |
+| `JWT_SECRET_KEY` | Required | JWT signing secret, at least 32 UTF-8 bytes |
+| `ADMIN_API_KEY` | Required | Independent administrator bearer key, at least 32 UTF-8 bytes |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Access token lifetime (1–525600 minutes) |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token and cookie lifetime (1–3650 days) |
 | `REFRESH_COOKIE_SECURE` | `true` | Secure cookie flag (true or false) |
@@ -278,6 +281,12 @@ uv run --locked --env-file .env alembic upgrade head
 ```
 
 This applies the available migrations to the database specified by `POSTGRES_DB`.
+
+For review, generate an offline PostgreSQL script with `uv run --locked alembic upgrade head --sql > migration.sql`.
+This starts at an empty database. For an existing database, specify the current revision as the start
+of the range, for example `a7d29e4c61b8:head`. Offline product normalization uses a set-based SQL
+update. The online upgrade processes batches. Both reject blank names and normalized duplicates.
+After applying migrations, run `uv run --locked alembic check` against the upgraded database.
 
 ### 6. Start the API
 
@@ -340,7 +349,7 @@ Each product contains the following fields:
 
 All nutritional values must be non-negative, at most 999999.99, and have at most two decimal places.
 POST and PATCH reject unknown fields. Product names are normalized by trimming and collapsing whitespace,
-while preserving capitalization. Blank names and NUL characters in names, brands, and search are rejected. PATCH permits explicit null only for brand.
+while preserving capitalization. Blank names and NUL characters in names, brands, and search are rejected. PATCH requires at least one field and permits explicit null only for brand.
 Duplicate names (regardless of case) and deletion of referenced products return 409 Conflict.
 
 ### Example: Create a Product
@@ -604,7 +613,7 @@ the access token, never accepted from the request body.
 naive datetimes and timestamps that cannot be represented in UTC (years 1–9999) are rejected with 422.
 Timestamps are normalized to UTC before storage, and PostgreSQL connections use UTC.
 
-PATCH accepts any subset of `product_id`, `grams`, `eaten_at`, and `meal_type`; explicit nulls and extra fields are rejected.
+PATCH accepts any nonempty subset of `product_id`, `grams`, `eaten_at`, and `meal_type`; explicit nulls and extra fields are rejected.
 Successful updates return `200 OK`, and successful deletion returns `204 No Content`.
 
 ### Copy entries
@@ -938,7 +947,8 @@ concurrency groups. The job has a 15-minute timeout.
 4. Run Ruff linting, Ruff formatting validation (`ruff format --diff .`), and strict mypy.
 5. Create `macrotrack_test` in the isolated PostgreSQL 18 service; Redis 8 is also started with a health check.
 6. Apply Alembic migrations to the test database from scratch.
-7. Run the full pytest suite against the migrated database and test Redis resources.
+7. Run `alembic check` against `macrotrack_test` to detect pending autogenerated operations.
+8. Run the full pytest suite against the migrated database and test Redis resources.
 
 All Python tool commands in CI use `uv run --locked`. The formatting step reports any required changes
 as a diff and fails without rewriting the repository. CI uses disposable test services and test-only
@@ -998,6 +1008,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] Paginated diary history
 - [x] Daily nutritional progress against personal goals
 - [x] Weekly and monthly nutritional progress
+- [x] Personal recipes, ingredient lists and portion calculations
 - [x] Daily nutrition analytics with period totals and averages
 - [ ] Historical nutrition goals
 
@@ -1019,7 +1030,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 **Status: Active development — MVP**
 
 The backend supports the product catalog, user registration, access and refresh tokens, login rate limiting,
-food diary CRUD, nutritional summaries, personal daily goals, and daily, weekly, and monthly progress tracking.
+favorites, personal recipes, food diary CRUD, nutrition analytics, personal daily goals, and daily, weekly, and monthly progress tracking.
 Historical goals and deployment are upcoming.
 
 ## Author
