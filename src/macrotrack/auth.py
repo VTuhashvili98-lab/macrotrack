@@ -1,4 +1,6 @@
 import re
+from datetime import datetime, timezone
+from math import ceil
 from secrets import compare_digest
 from typing import Annotated, Literal
 
@@ -145,15 +147,21 @@ def require_refresh_rate_limit(request: Request) -> None:
     )
 
 
-def set_refresh_cookie(response: Response, token: str) -> None:
+def set_refresh_cookie(
+    response: Response, token: str, *, expires_at: datetime | None = None
+) -> None:
     settings = get_auth_settings()
+    max_age = settings.refresh_token_expire_days * 24 * 60 * 60
+    if expires_at is not None:
+        remaining = ceil((expires_at - datetime.now(timezone.utc)).total_seconds())
+        max_age = max(0, min(max_age, remaining))
     response.set_cookie(
         key=REFRESH_COOKIE_NAME,
         value=token,
         httponly=REFRESH_COOKIE_HTTPONLY,
         secure=settings.refresh_cookie_secure,
         samesite=REFRESH_COOKIE_SAMESITE,
-        max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
+        max_age=max_age,
         path=REFRESH_COOKIE_PATH,
     )
     response.headers["Cache-Control"] = "no-store"

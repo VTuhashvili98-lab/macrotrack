@@ -16,12 +16,11 @@ from macrotrack.dependencies import (
 from macrotrack.schemas.token import TokenResponse
 from macrotrack.schemas.user import UserLogin
 from macrotrack.services.tokens import (
-    issue_refresh_token,
     revoke_refresh_token,
     rotate_refresh_token,
+    start_auth_session,
 )
 from macrotrack.services.users import authenticate_user
-from macrotrack.tokens import create_access_token
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -50,12 +49,13 @@ def login(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        access_token = create_access_token(user.id)
-        refresh_token = issue_refresh_token(session, user.id)
+        tokens = start_auth_session(session, user.id)
 
-    set_refresh_cookie(response, refresh_token)
+    set_refresh_cookie(
+        response, tokens.refresh_token, expires_at=tokens.refresh_expires_at
+    )
 
-    return TokenResponse(access_token=access_token)
+    return TokenResponse(access_token=tokens.access_token)
 
 
 @router.post(
@@ -71,17 +71,18 @@ def refresh(
     with write_transaction(session):
         tokens = rotate_refresh_token(session, refresh_token)
 
-        if tokens is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired refresh token",
-            )
+    # Replay detection may have revoked the family. Commit before returning 401.
+    if tokens is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token",
+        )
 
-        access_token, new_refresh_token = tokens
+    set_refresh_cookie(
+        response, tokens.refresh_token, expires_at=tokens.refresh_expires_at
+    )
 
-    set_refresh_cookie(response, new_refresh_token)
-
-    return TokenResponse(access_token=access_token)
+    return TokenResponse(access_token=tokens.access_token)
 
 
 @router.post(

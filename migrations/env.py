@@ -11,7 +11,7 @@ from macrotrack.models.food_entry import FoodEntry  # noqa: F401
 from macrotrack.models.nutrition_goal import NutritionGoal, NutritionGoalHistory  # noqa: F401
 from macrotrack.models.product import Product  # noqa: F401
 from macrotrack.models.recipe import Recipe, RecipeIngredient  # noqa: F401
-from macrotrack.models.token import RefreshToken  # noqa: F401
+from macrotrack.models.token import AuthSession, RefreshToken  # noqa: F401
 from macrotrack.models.user import User  # noqa: F401
 
 # this is the Alembic Config object, which provides

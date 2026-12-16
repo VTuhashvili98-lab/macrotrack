@@ -57,6 +57,7 @@ def test_load_defaults_from_dotenv(isolated_env: Path) -> None:
     assert redis.redis_connect_timeout == redis.redis_socket_timeout == 1.0
     assert auth.access_token_expire_minutes == 15
     assert auth.refresh_token_expire_days == 30
+    assert auth.auth_session_expire_days == 90
     assert auth.refresh_cookie_secure is True
     assert auth.login_rate_limit == 5
     assert auth.login_rate_window_seconds == 60
@@ -108,6 +109,8 @@ def test_environment_overrides_dotenv(
         (AuthSettings, "ADMIN_API_KEY", " "),
         (AuthSettings, "ACCESS_TOKEN_EXPIRE_MINUTES", "0"),
         (AuthSettings, "REFRESH_TOKEN_EXPIRE_DAYS", "-1"),
+        (AuthSettings, "AUTH_SESSION_EXPIRE_DAYS", "0"),
+        (AuthSettings, "AUTH_SESSION_EXPIRE_DAYS", "3651"),
         (AuthSettings, "REFRESH_COOKIE_SECURE", "0"),
         (AuthSettings, "REFRESH_COOKIE_SECURE", "typo"),
         (AuthSettings, "LOGIN_RATE_LIMIT", "0"),

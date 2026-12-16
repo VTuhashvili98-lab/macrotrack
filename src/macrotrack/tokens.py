@@ -7,10 +7,14 @@ import jwt
 from macrotrack.config import JWT_ALGORITHM, MAX_INT32, get_auth_settings
 
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(
+    user_id: int, *, session_expires_at: datetime | None = None
+) -> str:
     settings = get_auth_settings()
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(minutes=settings.access_token_expire_minutes)
+    if session_expires_at is not None:
+        expires_at = min(expires_at, session_expires_at)
     payload = {
         "sub": str(user_id),
         "iat": now,

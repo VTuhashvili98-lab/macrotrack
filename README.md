@@ -244,7 +244,8 @@ Alembic only requires the database settings.
 | `JWT_SECRET_KEY` | Required | JWT signing secret, at least 32 UTF-8 bytes |
 | `ADMIN_API_KEY` | Required | Independent administrator bearer key, at least 32 UTF-8 bytes |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Access token lifetime (1–525600 minutes) |
-| `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token and cookie lifetime (1–3650 days) |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Sliding refresh lifetime (1–3650 days) |
+| `AUTH_SESSION_EXPIRE_DAYS` | `90` | Absolute lifetime of a new login session (1–3650 days) |
 | `REFRESH_COOKIE_SECURE` | `true` | Secure cookie flag (true or false) |
 | `LOGIN_RATE_LIMIT` | `5` | Allowed login attempts (positive 32-bit integer) |
 | `LOGIN_RATE_WINDOW_SECONDS` | `60` | Login window in seconds (positive 32-bit integer) |
@@ -513,9 +514,15 @@ This is a separate administrator authentication mechanism for the current MVP.
 
 Login and refresh return a JSON object with `access_token` and `token_type` only. The refresh token is delivered
 through a host-only `Set-Cookie` header with `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/auth` and
-a 30-day lifetime by default. The database stores only its SHA-256 hash. Each successful refresh revokes the old token and
-issues a new one in a single transaction. By default, access tokens expire after 15 minutes; refresh expiry slides by 30 days
-on each successful rotation. Responses containing tokens have `Cache-Control: no-store`.
+a lifetime of up to 30 days by default. The database stores only its SHA-256 hash.
+Every login creates an independent refresh-token family in `auth_sessions`. Successful rotation consumes the
+old token and issues a successor in that family atomically. The sliding refresh lifetime is capped by the
+fixed absolute session deadline (90 days by default); access JWT expiry and refresh cookie Max-Age are
+also capped by that deadline. Changing the setting affects new sessions only.
+Reusing a consumed token revokes the entire family, including its latest token, and returns 401.
+The revocation is committed before the error response; concurrent requests serialize on the family row.
+Other login sessions are unaffected. A lost refresh response or simultaneous refreshes may require login again.
+Responses containing tokens have `Cache-Control: no-store`.
 
 The browser stores and attaches the cookie automatically. A frontend should keep the access token in memory,
 send it in the Authorization header, and coordinate refresh calls so only one is in flight at a time. Refresh
@@ -528,11 +535,10 @@ For production use HTTPS and keep `REFRESH_COOKIE_SECURE` at its secure default.
 set `REFRESH_COOKIE_SECURE=false` in your local .env if your browser or HTTP client does not accept Secure cookies
 over loopback HTTP. Automated integration tests use HTTPS URLs. Do not disable Secure in production.
 
-Logout returns `204 No Content`, revokes the presented refresh token (if valid), and expires its cookie.
+Logout returns `204 No Content`, revokes the family of a valid or previously rotated refresh token, and expires its cookie.
 It is idempotent even if the cookie is missing or invalid. The frontend must clear its in-memory access token
-and coordinate logout with in-flight refresh requests, including across tabs. If refresh wins a race with logout
-using the old cookie, the successor token is not revoked by logout. Already-issued access tokens remain valid
-until expiry (up to the configured access token lifetime, 15 minutes by default). See [security review](docs/security-review.md) for deployment limitations.
+and coordinate logout with in-flight refresh requests, including across tabs. Already-issued access tokens remain valid
+until expiry (up to the configured access token lifetime, 15 minutes by default, capped by the absolute deadline). See [security review](docs/security-review.md) for deployment limitations.
 
 Authentication rate limits use independent Redis fixed-window counters keyed by the ASGI client IP:
 
@@ -555,7 +561,10 @@ The application does not directly trust forwarding headers. Configure trusted re
 correctly in production; IP-only limits do not prevent distributed abuse and shared IPs share a quota.
 Tune the limits for expected usage and add gateway-level controls as needed.
 
-Absolute session expiry and refresh-token family reuse detection are not yet implemented.
+**Migration:** apply the new Alembic revision before deploying the API. Existing refresh tokens are
+intentionally invalidated because their original rotation lineage cannot be recovered. Existing users must
+log in again; token hashes and user data are preserved. Downgrade also invalidates refresh tokens.
+Retain consumed hashes for the lifetime of their family so replay detection remains effective.
 
 ## Personal recipes
 
