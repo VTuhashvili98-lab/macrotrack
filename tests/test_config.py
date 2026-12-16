@@ -3,11 +3,12 @@ from unittest.mock import Mock
 
 import jwt
 import pytest
-from fastapi import Response
+from fastapi import HTTPException, Response
+from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from macrotrack.auth import set_refresh_cookie
+from macrotrack.auth import require_admin, set_refresh_cookie
 from macrotrack.config import (
     JWT_ALGORITHM,
     AuthSettings,
@@ -165,6 +166,23 @@ def test_configured_token_and_cookie_lifetimes(
     assert "; secure" not in header
     assert "httponly" in header
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_configured_admin_key(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_env(isolated_env)
+    monkeypatch.setenv("ADMIN_API_KEY", "different-admin-key")
+    require_admin(
+        HTTPAuthorizationCredentials(scheme="Bearer", credentials="different-admin-key")
+    )
+    with pytest.raises(HTTPException) as error:
+        require_admin(
+            HTTPAuthorizationCredentials(
+                scheme="Bearer", credentials="local_test_admin_key"
+            )
+        )
+    assert error.value.status_code == 401
 
 
 def test_configured_login_rate_limit(

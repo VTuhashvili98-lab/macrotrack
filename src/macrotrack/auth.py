@@ -7,7 +7,13 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
 
-from macrotrack.config import get_auth_settings
+from macrotrack.config import (
+    REFRESH_COOKIE_HTTPONLY,
+    REFRESH_COOKIE_NAME,
+    REFRESH_COOKIE_PATH,
+    REFRESH_COOKIE_SAMESITE,
+    get_auth_settings,
+)
 from macrotrack.database import get_session
 from macrotrack.models.user import User
 from macrotrack.services.rate_limit import increment_counter
@@ -104,13 +110,13 @@ def require_login_rate_limit(request: Request) -> None:
 def set_refresh_cookie(response: Response, token: str) -> None:
     settings = get_auth_settings()
     response.set_cookie(
-        key="refresh_token",
+        key=REFRESH_COOKIE_NAME,
         value=token,
-        httponly=True,
+        httponly=REFRESH_COOKIE_HTTPONLY,
         secure=settings.refresh_cookie_secure,
-        samesite="lax",
+        samesite=REFRESH_COOKIE_SAMESITE,
         max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
-        path="/auth",
+        path=REFRESH_COOKIE_PATH,
     )
     response.headers["Cache-Control"] = "no-store"
 
@@ -118,17 +124,17 @@ def set_refresh_cookie(response: Response, token: str) -> None:
 def delete_refresh_cookie(response: Response) -> None:
     settings = get_auth_settings()
     response.delete_cookie(
-        key="refresh_token",
-        path="/auth",
-        httponly=True,
+        key=REFRESH_COOKIE_NAME,
+        path=REFRESH_COOKIE_PATH,
+        httponly=REFRESH_COOKIE_HTTPONLY,
         secure=settings.refresh_cookie_secure,
-        samesite="lax",
+        samesite=REFRESH_COOKIE_SAMESITE,
     )
     response.headers["Cache-Control"] = "no-store"
 
 
 def get_optional_refresh_token_from_cookie(
-    refresh_token: Annotated[str | None, Cookie()] = None,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> str | None:
     if (
         refresh_token is None

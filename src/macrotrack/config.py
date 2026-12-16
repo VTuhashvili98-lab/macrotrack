@@ -6,6 +6,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Fixed API and security policies, not deployment options.
 JWT_ALGORITHM: Final = "HS256"
+REFRESH_COOKIE_NAME: Final = "refresh_token"
+REFRESH_COOKIE_PATH: Final = "/auth"
+REFRESH_COOKIE_HTTPONLY: Final = True
+REFRESH_COOKIE_SAMESITE: Final = "lax"
 DEFAULT_PAGE_SIZE: Final = 100
 MAX_PAGE_SIZE: Final = 100
 MAX_PAGE_OFFSET: Final = 2_147_483_647
