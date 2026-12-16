@@ -628,11 +628,8 @@ def test_copy_scope(
     assert ids[3] in {row["id"] for row in entries}
     copies = [row for row in entries if row["id"] not in ids]
     assert len(copies) == count
-    assert sorted(row["meal_type"] for row in copies) == [
-        "breakfast",
-        "breakfast",
-        "unassigned",
-    ][:count]
+    expected = ["breakfast", "breakfast", "unassigned"]
+    assert sorted(row["meal_type"] for row in copies) == expected[:count]
     assert all(row["product_id"] == product_id for row in copies)
     assert all(Decimal(row["grams"]) == 250 for row in copies)
     assert datetime.fromisoformat(copies[-1]["eaten_at"]) == datetime.fromisoformat(END)
