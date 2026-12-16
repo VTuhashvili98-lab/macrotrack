@@ -88,5 +88,10 @@ jobs:
           POSTGRES_DB: macrotrack_test
         run: uv run --locked alembic upgrade head
 
+      - name: Check database schema against ORM models
+        env:
+          POSTGRES_DB: macrotrack_test
+        run: uv run --locked alembic check
+
       - name: Run tests
         run: uv run --locked pytest -v tests/
