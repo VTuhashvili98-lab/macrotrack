@@ -67,6 +67,7 @@ databases, database migrations, automated testing, and continuous integration.
 **Food Diary**
 
 - Create, retrieve, partially update, and delete personal food entries.
+- Categorize entries by meal, filter the diary and calculate totals by meal type.
 - Record a product, portion weight in grams, and timezone-aware consumption time.
 - Restrict all diary operations to the authenticated user's own entries.
 - Calculate calories, protein, fat, and carbohydrates from current product values using SQL joins.
@@ -106,6 +107,9 @@ databases, database migrations, automated testing, and continuous integration.
 - GitHub Actions CI for pull requests targeting `main` and pushes to `main`, using locked dependencies.
 
 ### Planned
+
+Future meal grouping refers to separate meal events, such as two individual snacks on one day.
+The diary already supports grouping by category.
 
 - Refresh-token family management and absolute session expiry.
 - Optional meal grouping and additional portion units.
@@ -517,6 +521,7 @@ Authorization: Bearer ACCESS_TOKEN
 | POST | `/food-entries` | Create an entry |
 | GET | `/food-entries` | List entries in a time period, with pagination |
 | GET | `/food-entries/summary` | Calculate total calories and macronutrients for a period |
+| GET | `/food-entries/summary/by-meal` | Group nutrient totals by meal type for a period |
 | GET | `/food-entries/{entry_id}` | Retrieve an entry |
 | PATCH | `/food-entries/{entry_id}` | Partially update an entry |
 | DELETE | `/food-entries/{entry_id}` | Delete an entry |
@@ -547,8 +552,26 @@ the access token, never accepted from the request body.
 naive datetimes and timestamps that cannot be represented in UTC (years 1–9999) are rejected with 422.
 Timestamps are normalized to UTC before storage, and PostgreSQL connections use UTC.
 
-PATCH accepts any subset of `product_id`, `grams`, and `eaten_at`; explicit nulls and extra fields are rejected.
+PATCH accepts any subset of `product_id`, `grams`, `eaten_at`, and `meal_type`; explicit nulls and extra fields are rejected.
 Successful updates return `200 OK`, and successful deletion returns `204 No Content`.
+
+### Meal categories
+
+POST and PATCH accept `meal_type`: `breakfast`, `lunch`, `dinner`, `snack`, or `unassigned`.
+Omitting it on POST defaults to `unassigned`. PATCH preserves the category when omitted.
+Send `{"meal_type": "unassigned"}` to clear it. Unknown categories and explicit null return 422.
+Apply `uv run --locked alembic upgrade head` before starting the new API. Existing entries
+become `unassigned`; downgrading removes the category data.
+
+```http
+GET /food-entries?start=2026-12-15T00:00:00Z&end=2026-12-16T00:00:00Z&meal_type=lunch
+GET /food-entries/summary/by-meal?start=2026-12-15T00:00:00Z&end=2026-12-16T00:00:00Z
+```
+
+The grouped summary returns an array of `meal_type`, `calories`, `protein`, `fat`, and `carbs`
+objects for the current user, sorted by category name. Each category present in the entire
+half-open interval appears once, including unassigned entries. An empty interval returns `[]`.
+List pagination does not affect totals. The original summary still covers all categories.
 
 ### List entries and pagination
 
@@ -561,6 +584,7 @@ GET /food-entries?start=2026-12-15T00:00:00%2B03:00&end=2026-12-16T00:00:00%2B03
 | `start` | Required timezone-aware datetime, inclusive |
 | `end` | Required timezone-aware datetime, exclusive |
 | `limit` | Number of entries per page, 1–100; default 100 |
+| `meal_type` | Optional category filter applied before pagination; omit to list all categories |
 | `offset` | Number of matching entries to skip, 0–2147483647; default 0 |
 
 The same timestamp validation applies to `start` and `end`. The service normalizes both period boundaries to UTC before querying. Clients specify the appropriate local-day boundaries
@@ -863,7 +887,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 
 **Phase 3 — Food Diary**
 
-- [ ] Meals
+- [x] Meal categories and grouped nutrient totals
 - [x] Food entries with quantities in grams
 - [x] Daily calorie and macronutrient totals
 - [x] Paginated diary history

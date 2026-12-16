@@ -9,6 +9,8 @@ from macrotrack.schemas.food_entry import (
     FoodEntryRead,
     FoodEntrySummary,
     FoodEntryUpdate,
+    MealSummary,
+    MealType,
 )
 from macrotrack.schemas.time import UtcTimestamp
 from macrotrack.services.food_entries import (
@@ -18,6 +20,7 @@ from macrotrack.services.food_entries import (
     get_food_entry,
     list_food_entries,
     summarize_food_entries,
+    summarize_meals,
     update_food_entry,
 )
 
@@ -63,8 +66,11 @@ def list_entries(
     session: DatabaseSession,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
     offset: Annotated[int, Query(ge=0, le=MAX_PAGE_OFFSET)] = 0,
+    meal_type: Annotated[MealType | None, Query()] = None,
 ) -> list[FoodEntryRead]:
-    return list_food_entries(session, user.id, start, end, limit=limit, offset=offset)
+    return list_food_entries(
+        session, user.id, start, end, limit=limit, offset=offset, meal_type=meal_type
+    )
 
 
 @router.get("/summary", response_model=FoodEntrySummary)
@@ -75,6 +81,16 @@ def summarize_entries(
     session: DatabaseSession,
 ) -> FoodEntrySummary:
     return summarize_food_entries(session, user.id, start, end)
+
+
+@router.get("/summary/by-meal", response_model=list[MealSummary])
+def read_meal_summary(
+    start: Annotated[UtcTimestamp, Query()],
+    end: Annotated[UtcTimestamp, Query()],
+    user: CurrentUser,
+    session: DatabaseSession,
+) -> list[MealSummary]:
+    return summarize_meals(session, user.id, start, end)
 
 
 @router.get("/{entry_id}", response_model=FoodEntryRead)
