@@ -76,6 +76,8 @@ def upsert_nutrition_goal(
                 setattr(goal, key, value)
             goal.updated_at = at
         session.flush()
+        # Return canonical database decimals, matching subsequent GET responses.
+        session.refresh(goal)
         return NutritionGoalRead.model_validate(goal)
 
 
