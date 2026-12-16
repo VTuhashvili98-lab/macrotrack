@@ -1,7 +1,13 @@
 from functools import lru_cache
-from typing import Annotated, Final
+from typing import Annotated, Final, Self
 
-from pydantic import Field, SecretStr, StringConstraints, field_validator
+from pydantic import (
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Fixed API and security policies, not deployment options.
@@ -12,7 +18,8 @@ REFRESH_COOKIE_HTTPONLY: Final = True
 REFRESH_COOKIE_SAMESITE: Final = "lax"
 DEFAULT_PAGE_SIZE: Final = 100
 MAX_PAGE_SIZE: Final = 100
-MAX_PAGE_OFFSET: Final = 2_147_483_647
+MAX_INT32: Final = 2_147_483_647
+MAX_PAGE_OFFSET: Final = MAX_INT32
 
 # Keep the integration test resources separate from the application's data.
 TEST_DATABASE_NAME: Final = "macrotrack_test"
@@ -61,15 +68,25 @@ class AuthSettings(_Settings):
     access_token_expire_minutes: int = Field(default=15, ge=1, le=525_600)
     refresh_token_expire_days: int = Field(default=30, ge=1, le=3650)
     refresh_cookie_secure: bool = True
-    login_rate_limit: int = Field(default=5, ge=1, le=2_147_483_647)
-    login_rate_window_seconds: int = Field(default=60, ge=1, le=2_147_483_647)
+    login_rate_limit: int = Field(default=5, ge=1, le=MAX_INT32)
+    login_rate_window_seconds: int = Field(default=60, ge=1, le=MAX_INT32)
 
     @field_validator("jwt_secret_key", "admin_api_key")
     @classmethod
     def validate_secret(cls, value: SecretStr) -> SecretStr:
-        if not value.get_secret_value().strip():
-            raise ValueError("Authentication secret must not be blank")
+        secret = value.get_secret_value()
+        if len(secret.strip().encode()) < 32 or secret in {
+            "replace_with_a_random_secret_of_at_least_32_bytes",
+            "replace_with_a_long_random_secret",
+        }:
+            raise ValueError("Generate an independent secret of at least 32 bytes")
         return value
+
+    @model_validator(mode="after")
+    def independent_keys(self) -> Self:
+        if self.jwt_secret_key == self.admin_api_key:
+            raise ValueError("JWT_SECRET_KEY and ADMIN_API_KEY must differ")
+        return self
 
     @field_validator("refresh_cookie_secure", mode="before")
     @classmethod

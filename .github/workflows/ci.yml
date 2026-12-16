@@ -25,7 +25,7 @@ jobs:
       POSTGRES_USER: valeriy
       POSTGRES_PASSWORD: test_password
       POSTGRES_DB: macrotrack
-      ADMIN_API_KEY: ci_test_admin_key
+      ADMIN_API_KEY: ci_test_admin_key_not_for_production
       JWT_SECRET_KEY: ci_test_jwt_secret_key_not_for_production
 
     services:
@@ -87,6 +87,11 @@ jobs:
         env:
           POSTGRES_DB: macrotrack_test
         run: uv run --locked alembic upgrade head
+
+      - name: Check database schema against ORM models
+        env:
+          POSTGRES_DB: macrotrack_test
+        run: uv run --locked alembic check
 
       - name: Run tests
         run: uv run --locked pytest -v tests/

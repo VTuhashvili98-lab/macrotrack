@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
+from macrotrack.database import write_transaction
 from macrotrack.models.food_entry import FoodEntry
 from macrotrack.schemas.food_copy import CopyEntry, CopyMeal, CopyRequest, CopyResult
 from macrotrack.services.food_entries import InvalidPeriodError
@@ -68,7 +69,7 @@ def _prepare_copies(
 def copy_food_entries(
     session: Session, user_id: int, data: CopyRequest
 ) -> CopyResult | None:
-    try:
+    with write_transaction(session):
         try:
             copies = _prepare_copies(session, user_id, data)
         except InvalidPeriodError:
@@ -77,12 +78,7 @@ def copy_food_entries(
             raise InvalidPeriodError("Invalid calendar day or timezone") from exc
 
         if not copies:
-            session.rollback()
             return None
         session.execute(insert(FoodEntry), copies)
         result = CopyResult(copied_count=len(copies))
-        session.commit()
         return result
-    except Exception:
-        session.rollback()
-        raise

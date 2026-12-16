@@ -99,3 +99,21 @@ def test_registration_rejects_extra_fields(
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"] == ["body", "role"]
     assert db_session.scalar(select(User).where(User.username == "ExtraField")) is None
+
+
+def test_profile_cache_policy(client: TestClient) -> None:
+    from macrotrack.auth import get_current_user
+    from macrotrack.main import app
+    from macrotrack.models.user import User
+
+    denied = client.get("/users/me")
+    assert denied.status_code == 401
+    assert denied.headers["WWW-Authenticate"] == "Bearer"
+    assert denied.headers["Cache-Control"] == "no-store"
+    app.dependency_overrides[get_current_user] = lambda: User(id=1, username="demo")
+    try:
+        response = client.get("/users/me")
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "no-store"
+    finally:
+        del app.dependency_overrides[get_current_user]

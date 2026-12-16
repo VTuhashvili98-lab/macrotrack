@@ -10,12 +10,13 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from macrotrack.schemas.food_entry import FoodEntrySummary, PortionGrams, ProductId
+from macrotrack.schemas.food_entry import FoodEntrySummary, PortionGrams
+from macrotrack.schemas.identifiers import BodyId
 
 
 class Ingredient(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    product_id: ProductId
+    product_id: BodyId
     grams: PortionGrams
 
 
@@ -54,6 +55,7 @@ class RecipeCreate(RecipeInput):
 
 
 class RecipeUpdate(RecipeInput):
+    model_config = ConfigDict(json_schema_extra={"minProperties": 1})
     ingredients: Ingredients | SkipJsonSchema[None] = None
     name: Name | SkipJsonSchema[None] = None
     cooked_weight_grams: PortionGrams | SkipJsonSchema[None] = None

@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
+from macrotrack.database import write_transaction
 from macrotrack.models.favorite_product import FavoriteProduct
 from macrotrack.models.product import Product
 from macrotrack.schemas.product import (
@@ -31,10 +32,10 @@ class InvalidProductSearchError(ValueError):
 @contextmanager
 def _transaction(session: Session) -> Iterator[None]:
     try:
-        yield
-        session.commit()
+        with write_transaction(session):
+            yield
+
     except IntegrityError as exc:
-        session.rollback()
         constraint_name = getattr(
             getattr(exc.orig, "diag", None), "constraint_name", None
         )
@@ -44,9 +45,6 @@ def _transaction(session: Session) -> Iterator[None]:
             raise ProductInUseError("Product is used in recipes") from exc
         if constraint_name == "food_entries_product_id_fkey":
             raise ProductInUseError("Product is used in food entries") from exc
-        raise
-    except Exception:
-        session.rollback()
         raise
 
 

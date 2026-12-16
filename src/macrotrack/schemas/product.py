@@ -56,6 +56,7 @@ class ProductRead(BaseModel):
 def _remove_null_defaults(schema: object) -> None:
     if not isinstance(schema, dict):
         return
+    schema["minProperties"] = 1
     properties = schema.get("properties")
     if isinstance(properties, dict):
         for field in ("name", "calories", "protein", "fat", "carbs"):
@@ -80,6 +81,8 @@ class ProductUpdate(BaseModel):
 
     @model_validator(mode="after")
     def validate_null_values(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one field")
         for field_name in ("name", "calories", "protein", "fat", "carbs"):
             if (
                 field_name in self.model_fields_set

@@ -10,17 +10,17 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from macrotrack.schemas.identifiers import BodyId
 from macrotrack.schemas.time import UtcTimestamp
 
 MealType = Literal["breakfast", "lunch", "dinner", "snack", "unassigned"]
-ProductId = Annotated[int, Field(strict=True, ge=1, le=2_147_483_647)]
 PortionGrams = Annotated[Decimal, Field(gt=0, max_digits=8, decimal_places=2)]
 
 
 class FoodEntryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    product_id: ProductId
+    product_id: BodyId
     grams: PortionGrams
     eaten_at: UtcTimestamp
     meal_type: MealType = "unassigned"
@@ -55,16 +55,18 @@ class MealSummary(FoodEntrySummary):
 
 
 class FoodEntryUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"minProperties": 1})
 
     # Omitted fields have no OpenAPI default. Explicit nulls are rejected below.
-    product_id: ProductId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    product_id: BodyId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     grams: PortionGrams | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     eaten_at: UtcTimestamp | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     meal_type: MealType | SkipJsonSchema[None] = Field(default_factory=lambda: None)
 
     @model_validator(mode="after")
     def validate_null_values(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one field")
         for field_name in self.model_fields_set:
             if getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} cannot be null")

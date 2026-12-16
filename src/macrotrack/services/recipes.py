@@ -5,6 +5,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from macrotrack.database import write_transaction
 from macrotrack.models.product import Product
 from macrotrack.models.recipe import Recipe, RecipeIngredient
 from macrotrack.schemas.food_entry import FoodEntrySummary
@@ -105,46 +106,47 @@ def save_recipe(
     recipe_id: int | None = None,
 ) -> RecipeRead:
     try:
-        if isinstance(data, RecipeCreate):
-            recipe = Recipe(
-                user_id=user_id,
-                name=data.name,
-                cooked_weight_grams=data.cooked_weight_grams,
-            )
-            session.add(recipe)
-        else:
-            existing = session.scalar(
-                select(Recipe)
-                .where(Recipe.id == recipe_id, Recipe.user_id == user_id)
-                .with_for_update()
-            )
-            if existing is None:
-                raise RecipeNotFound
-            recipe = existing
-            if data.name is not None:
-                recipe.name = data.name
-            if data.cooked_weight_grams is not None:
-                recipe.cooked_weight_grams = data.cooked_weight_grams
-        session.flush()
-        if data.ingredients is not None:
-            if isinstance(data, RecipeUpdate):
-                session.execute(
-                    delete(RecipeIngredient).where(
-                        RecipeIngredient.recipe_id == recipe.id
+        with write_transaction(session):
+            if isinstance(data, RecipeCreate):
+                recipe = Recipe(
+                    user_id=user_id,
+                    name=data.name,
+                    cooked_weight_grams=data.cooked_weight_grams,
+                )
+                session.add(recipe)
+            else:
+                existing = session.scalar(
+                    select(Recipe)
+                    .where(Recipe.id == recipe_id, Recipe.user_id == user_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if existing is None:
+                    raise RecipeNotFound
+                recipe = existing
+                if data.name is not None:
+                    recipe.name = data.name
+                if data.cooked_weight_grams is not None:
+                    recipe.cooked_weight_grams = data.cooked_weight_grams
+            session.flush()
+            if data.ingredients is not None:
+                if isinstance(data, RecipeUpdate):
+                    session.execute(
+                        delete(RecipeIngredient).where(
+                            RecipeIngredient.recipe_id == recipe.id
+                        )
                     )
+                session.add_all(
+                    RecipeIngredient(
+                        recipe_id=recipe.id, product_id=i.product_id, grams=i.grams
+                    )
+                    for i in data.ingredients
                 )
-            session.add_all(
-                RecipeIngredient(
-                    recipe_id=recipe.id, product_id=i.product_id, grams=i.grams
-                )
-                for i in data.ingredients
-            )
-        session.flush()
-        response = get_recipe(session, user_id, recipe.id)
-        session.commit()
+            session.flush()
+            response = get_recipe(session, user_id, recipe.id)
+
         return response
     except IntegrityError as exc:
-        session.rollback()
         if (
             getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
             == "fk_recipe_product"
@@ -154,11 +156,11 @@ def save_recipe(
 
 
 def delete_recipe(session: Session, user_id: int, recipe_id: int) -> None:
-    removed = session.scalar(
-        delete(Recipe)
-        .where(Recipe.id == recipe_id, Recipe.user_id == user_id)
-        .returning(Recipe.id)
-    )
-    if removed is None:
-        raise RecipeNotFound
-    session.commit()
+    with write_transaction(session):
+        removed = session.scalar(
+            delete(Recipe)
+            .where(Recipe.id == recipe_id, Recipe.user_id == user_id)
+            .returning(Recipe.id)
+        )
+        if removed is None:
+            raise RecipeNotFound

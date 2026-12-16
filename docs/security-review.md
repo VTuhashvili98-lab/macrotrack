@@ -24,8 +24,8 @@ This is not a penetration test or a production security certification.
   with Retry-After; Redis failures deny login with HTTP 503. Integration tests
   use a dedicated Redis database.
 - Required database and authentication settings are validated centrally; secrets
-  use SecretStr and validation errors hide input. This is not a guarantee of
-  secret strength.
+  use SecretStr and validation errors hide input. The two authentication secrets must differ and each must contain at least
+  32 UTF-8 bytes after trimming. Generate them independently because length alone cannot guarantee entropy.
 - Validation errors omit raw input and exception context; malformed login
   usernames are rejected before a database lookup. Administrator key
   comparison uses bytes to avoid a non-ASCII comparison exception.

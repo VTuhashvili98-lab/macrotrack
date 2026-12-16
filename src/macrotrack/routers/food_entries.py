@@ -1,9 +1,9 @@
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
-from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
+from macrotrack.dependencies import CurrentUser, DatabaseSession, PathId, no_store
 from macrotrack.schemas.food_copy import CopyRequest, CopyResult
 from macrotrack.schemas.food_entry import (
     FoodEntryCreate,
@@ -25,9 +25,6 @@ from macrotrack.services.food_entries import (
     summarize_meals,
     update_food_entry,
 )
-
-EntryId = Annotated[int, Path(ge=1, le=2_147_483_647)]
-
 
 router = APIRouter(
     prefix="/food-entries",
@@ -107,7 +104,7 @@ def copy_entries(
 
 @router.get("/{entry_id}", response_model=FoodEntryRead)
 def read_entry(
-    entry_id: EntryId,
+    entry_id: PathId,
     user: CurrentUser,
     session: DatabaseSession,
 ) -> FoodEntryRead:
@@ -119,7 +116,7 @@ def read_entry(
 
 @router.patch("/{entry_id}", response_model=FoodEntryRead)
 def update_entry(
-    entry_id: EntryId,
+    entry_id: PathId,
     data: FoodEntryUpdate,
     user: CurrentUser,
     session: DatabaseSession,
@@ -136,7 +133,7 @@ def update_entry(
 
 @router.delete("/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_entry(
-    entry_id: EntryId,
+    entry_id: PathId,
     user: CurrentUser,
     session: DatabaseSession,
 ) -> None:

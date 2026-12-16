@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 
@@ -6,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
+from macrotrack.database import write_transaction
 from macrotrack.models.food_entry import FoodEntry
 from macrotrack.models.product import Product
 from macrotrack.schemas.food_entry import (
@@ -196,17 +199,12 @@ def _get_entry_for_update(
     )
 
 
-def _save_entry(session: Session, entry: FoodEntry) -> FoodEntryRead:
+@contextmanager
+def _entry_transaction(session: Session) -> Iterator[None]:
     try:
-        session.flush()
-
-        result = get_food_entry(session, entry.user_id, entry.id)
-        if result is None:
-            raise RuntimeError("Saved food entry could not be read")
-
-        session.commit()
+        with write_transaction(session):
+            yield
     except IntegrityError as exc:
-        session.rollback()
         constraint_name = getattr(
             getattr(exc.orig, "diag", None),
             "constraint_name",
@@ -215,55 +213,56 @@ def _save_entry(session: Session, entry: FoodEntry) -> FoodEntryRead:
         if constraint_name == "food_entries_product_id_fkey":
             raise ProductNotFoundError("Product not found") from exc
         raise
-    except Exception:
-        session.rollback()
-        raise
 
+
+def _read_saved_entry(session: Session, entry: FoodEntry) -> FoodEntryRead:
+    session.flush()
+    result = get_food_entry(session, entry.user_id, entry.id)
+    if result is None:
+        raise RuntimeError("Saved food entry could not be read")
     return result
 
 
 def create_food_entry(
     session: Session, user_id: int, data: FoodEntryCreate
 ) -> FoodEntryRead:
-    entry = FoodEntry(
-        user_id=user_id,
-        product_id=data.product_id,
-        grams=data.grams,
-        meal_type=data.meal_type,
-        eaten_at=data.eaten_at,
-    )
-    session.add(entry)
-    return _save_entry(session, entry)
+    with _entry_transaction(session):
+        entry = FoodEntry(
+            user_id=user_id,
+            product_id=data.product_id,
+            grams=data.grams,
+            meal_type=data.meal_type,
+            eaten_at=data.eaten_at,
+        )
+        session.add(entry)
+        return _read_saved_entry(session, entry)
 
 
 def update_food_entry(
     session: Session, user_id: int, entry_id: int, data: FoodEntryUpdate
 ) -> FoodEntryRead | None:
-    entry = _get_entry_for_update(session, user_id, entry_id)
-    if entry is None:
-        return None
+    with _entry_transaction(session):
+        entry = _get_entry_for_update(session, user_id, entry_id)
+        if entry is None:
+            return None
 
-    if data.product_id is not None:
-        entry.product_id = data.product_id
-    if data.meal_type is not None:
-        entry.meal_type = data.meal_type
-    if data.grams is not None:
-        entry.grams = data.grams
-    if data.eaten_at is not None:
-        entry.eaten_at = data.eaten_at
+        if data.product_id is not None:
+            entry.product_id = data.product_id
+        if data.meal_type is not None:
+            entry.meal_type = data.meal_type
+        if data.grams is not None:
+            entry.grams = data.grams
+        if data.eaten_at is not None:
+            entry.eaten_at = data.eaten_at
 
-    return _save_entry(session, entry)
+        return _read_saved_entry(session, entry)
 
 
 def delete_food_entry(session: Session, user_id: int, entry_id: int) -> bool:
-    entry = _get_entry_for_update(session, user_id, entry_id)
-    if entry is None:
-        return False
+    with _entry_transaction(session):
+        entry = _get_entry_for_update(session, user_id, entry_id)
+        if entry is None:
+            return False
 
-    session.delete(entry)
-    try:
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
-    return True
+        session.delete(entry)
+        return True

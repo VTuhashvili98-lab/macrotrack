@@ -4,7 +4,7 @@ from secrets import token_urlsafe
 
 import jwt
 
-from macrotrack.config import JWT_ALGORITHM, get_auth_settings
+from macrotrack.config import JWT_ALGORITHM, MAX_INT32, get_auth_settings
 
 
 def create_access_token(user_id: int) -> str:
@@ -46,7 +46,7 @@ def decode_access_token(token: str) -> int | None:
     except ValueError, TypeError:
         return None
 
-    if not 1 <= user_id <= 2_147_483_647:
+    if not 1 <= user_id <= MAX_INT32:
         return None
 
     return user_id

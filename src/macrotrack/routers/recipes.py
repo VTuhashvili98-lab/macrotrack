@@ -3,15 +3,14 @@ from contextlib import contextmanager
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
-from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
+from macrotrack.dependencies import CurrentUser, DatabaseSession, PathId, no_store
 from macrotrack.schemas.recipe import RecipeCreate, RecipeRead, RecipeUpdate
 from macrotrack.services import recipes
 
 router = APIRouter(prefix="/recipes", tags=["Recipes"], dependencies=[no_store])
-RecipeId = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
 
 @contextmanager
@@ -44,7 +43,7 @@ def list_recipes(
 
 @router.get("/{recipe_id}")
 def get_recipe(
-    recipe_id: RecipeId,
+    recipe_id: PathId,
     user: CurrentUser,
     session: DatabaseSession,
     grams: Annotated[
@@ -57,7 +56,7 @@ def get_recipe(
 
 @router.patch("/{recipe_id}")
 def update_recipe(
-    recipe_id: RecipeId, data: RecipeUpdate, user: CurrentUser, session: DatabaseSession
+    recipe_id: PathId, data: RecipeUpdate, user: CurrentUser, session: DatabaseSession
 ) -> RecipeRead:
     with _errors():
         return recipes.save_recipe(session, user.id, data, recipe_id)
@@ -65,7 +64,7 @@ def update_recipe(
 
 @router.delete("/{recipe_id}", status_code=204)
 def delete_recipe(
-    recipe_id: RecipeId, user: CurrentUser, session: DatabaseSession
+    recipe_id: PathId, user: CurrentUser, session: DatabaseSession
 ) -> None:
     with _errors():
         recipes.delete_recipe(session, user.id, recipe_id)

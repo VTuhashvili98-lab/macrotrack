@@ -1,9 +1,9 @@
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
-from macrotrack.dependencies import DatabaseSession, admin_required
+from macrotrack.dependencies import DatabaseSession, PathId, admin_required
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
 from macrotrack.services import products
 from macrotrack.services.products import (
@@ -11,8 +11,6 @@ from macrotrack.services.products import (
     ProductInUseError,
     ProductNameConflictError,
 )
-
-ProductId = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
 router = APIRouter(prefix="/products", tags=["Products"])
 
@@ -43,7 +41,7 @@ def get_products(
 
 
 @router.get("/{product_id}", response_model=ProductRead)
-def get_product(product_id: ProductId, session: DatabaseSession) -> ProductRead:
+def get_product(product_id: PathId, session: DatabaseSession) -> ProductRead:
     product = products.get_product(session, product_id)
     if product is None:
         raise _not_found()
@@ -71,7 +69,7 @@ def create_product(data: ProductCreate, session: DatabaseSession) -> ProductRead
     dependencies=[admin_required],
 )
 def update_product(
-    product_id: ProductId, data: ProductUpdate, session: DatabaseSession
+    product_id: PathId, data: ProductUpdate, session: DatabaseSession
 ) -> ProductRead:
     try:
         product = products.update_product(session, product_id, data)
@@ -89,7 +87,7 @@ def update_product(
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[admin_required],
 )
-def delete_product(product_id: ProductId, session: DatabaseSession) -> None:
+def delete_product(product_id: PathId, session: DatabaseSession) -> None:
     try:
         deleted = products.delete_product(session, product_id)
     except ProductInUseError as exc:
