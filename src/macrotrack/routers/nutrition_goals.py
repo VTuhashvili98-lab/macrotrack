@@ -12,6 +12,7 @@ from macrotrack.services.nutrition_goals import (
     upsert_nutrition_goal,
 )
 from macrotrack.services.nutrition_progress import get_nutrition_progress
+from macrotrack.time_utils import ProgressPeriod
 
 router = APIRouter(
     prefix="/nutrition-goals",
@@ -57,8 +58,12 @@ def read_progress(
     timezone_name: Annotated[str, Query(min_length=1, max_length=255)],
     user: CurrentUser,
     session: DatabaseSession,
+    period: Annotated[
+        ProgressPeriod,
+        Query(description="Calendar period containing day. Weeks start on Monday."),
+    ] = "day",
 ) -> NutritionProgressRead:
-    progress = get_nutrition_progress(session, user.id, day, timezone_name)
+    progress = get_nutrition_progress(session, user.id, day, timezone_name, period)
     if progress is None:
         raise _not_found()
     return progress

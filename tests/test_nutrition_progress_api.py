@@ -157,6 +157,11 @@ def test_requires_authentication(client: TestClient, headers: dict[str, str]) ->
         {"day": PARAMS["day"]},
         {"timezone_name": PARAMS["timezone_name"]},
         {**PARAMS, "day": "invalid"},
+        {**PARAMS, "period": "year"},
+        {**PARAMS, "period": ""},
+        {**PARAMS, "period": "month", "day": "9999-12-01"},
+        {**PARAMS, "period": "week", "day": "9999-12-31"},
+        {"period": "month", "day": "2011-12-01", "timezone_name": "Pacific/Apia"},
         {**PARAMS, "day": "2026-02-30"},
         {**PARAMS, "day": "0"},
         {**PARAMS, "day": "2026-12-15T00:00:00"},
@@ -250,3 +255,94 @@ def test_progress_at_midnight_transition(
     assert response.json()["start"] == expected_start
     assert datetime.fromisoformat(response.json()["end"]) == end
     assert Decimal(response.json()["calories"]["consumed"]) == 400
+
+
+@pytest.mark.parametrize(
+    ("period", "day", "first", "stop", "days"),
+    [
+        ("day", "2026-12-15", "2026-12-15", "2026-12-16", 1),
+        ("week", "2027-01-03", "2026-12-28", "2027-01-04", 7),
+        ("week", "2026-12-14", "2026-12-14", "2026-12-21", 7),
+        ("month", "2024-02-29", "2024-02-01", "2024-03-01", 29),
+        ("month", "2025-02-11", "2025-02-01", "2025-03-01", 28),
+        ("month", "2026-04-01", "2026-04-01", "2026-05-01", 30),
+        ("month", "2026-12-15", "2026-12-01", "2027-01-01", 31),
+    ],
+)
+def test_calendar_progress(
+    client: TestClient,
+    progress_users: tuple[dict[str, str], dict[str, str], int],
+    period: str,
+    day: str,
+    first: str,
+    stop: str,
+    days: int,
+) -> None:
+    owner, other, product_id = progress_users
+    params = {**PARAMS, "period": period, "day": day}
+    assert client.get(URL, params=params).status_code == 401
+    assert client.get(URL, headers=owner, params=params).status_code == 404
+    goal = client.put("/nutrition-goals", headers=owner, json=TARGETS)
+    assert goal.status_code == 200
+    empty = client.get(URL, headers=owner, params=params).json()
+    assert Decimal(empty["calories"]["consumed"]) == 0
+    start = datetime.fromisoformat(f"{first}T00:00:00+03:00")
+    end = datetime.fromisoformat(f"{stop}T00:00:00+03:00")
+    tick = timedelta(microseconds=1)
+    for headers, timestamp in [
+        (owner, start - tick),
+        (owner, start),
+        (owner, end - tick),
+        (owner, end),
+        (other, start),
+    ]:
+        entry = {
+            "product_id": product_id,
+            "grams": "100",
+            "eaten_at": timestamp.isoformat(),
+        }
+        response = client.post("/food-entries", headers=headers, json=entry)
+        assert response.status_code == 201
+
+    response = client.get(URL, headers=owner, params=params)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    data = response.json()
+    assert datetime.fromisoformat(data["start"]) == start
+    assert datetime.fromisoformat(data["end"]) == end
+    if period == "day":
+        assert data == client.get(URL, headers=owner, params=PARAMS).json()
+    expected = {"calories": 400, "protein": 20, "fat": 10, "carbs": 60}
+    for name, consumed in expected.items():
+        target = Decimal(TARGETS[name]) * days
+        nutrient = data[name]
+        assert Decimal(nutrient["target"]) == target
+        assert Decimal(nutrient["consumed"]) == consumed
+        assert Decimal(nutrient["remaining"]) == target - consumed
+        if target:
+            assert Decimal(nutrient["percentage"]) == Decimal(consumed) / target * 100
+        else:
+            assert nutrient["percentage"] is None
+
+
+@pytest.mark.parametrize(
+    ("period", "day", "days", "delta"),
+    [("week", "2026-03-08", 7, -1), ("month", "2026-11-01", 30, 1)],
+)
+def test_period_target_across_dst(
+    client: TestClient,
+    progress_users: tuple[dict[str, str], dict[str, str], int],
+    period: str,
+    day: str,
+    days: int,
+    delta: int,
+) -> None:
+    owner, _, _ = progress_users
+    goal = client.put("/nutrition-goals", headers=owner, json=TARGETS)
+    assert goal.status_code == 200
+    params = {"period": period, "day": day, "timezone_name": "America/New_York"}
+    data = client.get(URL, headers=owner, params=params).json()
+    start = datetime.fromisoformat(data["start"])
+    end = datetime.fromisoformat(data["end"])
+    assert end - start == timedelta(days=days, hours=delta)
+    assert Decimal(data["calories"]["target"]) == 400 * days

@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import Subquery, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -149,9 +149,8 @@ def list_food_entries(
     )
 
 
-def summarize_food_entries(
-    session: Session, user_id: int, start: datetime, end: datetime
-) -> FoodEntrySummary:
+def food_entry_totals(user_id: int, start: datetime, end: datetime) -> Subquery:
+    """Build a single aggregate row for a user's half-open time interval."""
     start, end = _normalize_period(start, end)
     portion = FoodEntry.grams / 100
 
@@ -177,6 +176,13 @@ def summarize_food_entries(
         )
     )
 
+    return statement.subquery()
+
+
+def summarize_food_entries(
+    session: Session, user_id: int, start: datetime, end: datetime
+) -> FoodEntrySummary:
+    statement = select(food_entry_totals(user_id, start, end))
     result = session.execute(statement).mappings().one()
     return FoodEntrySummary.model_validate(result)
 
