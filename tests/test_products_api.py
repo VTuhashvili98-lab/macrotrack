@@ -1,4 +1,3 @@
-import os
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -6,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from macrotrack.config import get_auth_settings
 from macrotrack.models.food_entry import FoodEntry
 from macrotrack.models.product import Product
 from macrotrack.models.user import User
@@ -14,9 +14,9 @@ DATA = {"name": "Milk", "calories": "60", "protein": "3", "fat": "3", "carbs": "
 
 
 @pytest.fixture
-def admin(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    monkeypatch.setenv("ADMIN_API_KEY", "product-test-key")
-    return {"Authorization": f"Bearer {os.environ['ADMIN_API_KEY']}"}
+def admin() -> dict[str, str]:
+    key = get_auth_settings().admin_api_key.get_secret_value()
+    return {"Authorization": f"Bearer {key}"}
 
 
 def test_crud(client: TestClient, admin: dict[str, str]) -> None:

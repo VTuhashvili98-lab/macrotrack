@@ -1,4 +1,3 @@
-import os
 import re
 from secrets import compare_digest
 from typing import Annotated
@@ -8,20 +7,19 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
 
+from macrotrack.config import get_auth_settings
 from macrotrack.database import get_session
 from macrotrack.models.user import User
 from macrotrack.services.rate_limit import increment_counter
-from macrotrack.tokens import REFRESH_TOKEN_EXPIRE_DAYS, decode_access_token
+from macrotrack.tokens import decode_access_token
 
 bearer_scheme = HTTPBearer(auto_error=False)
-LOGIN_RATE_LIMIT = 5
-LOGIN_RATE_WINDOW_SECONDS = 60
 
 
 def require_admin(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
 ) -> None:
-    expected_key = os.environ["ADMIN_API_KEY"]
+    expected_key = get_auth_settings().admin_api_key.get_secret_value()
 
     if credentials is None or not compare_digest(
         credentials.credentials.encode(), expected_key.encode()
@@ -80,10 +78,11 @@ def require_login_rate_limit(request: Request) -> None:
             detail="Login temporarily unavailable",
         )
 
+    settings = get_auth_settings()
     key = f"rate_limit:login:ip:{request.client.host}"
 
     try:
-        attempts = increment_counter(key, LOGIN_RATE_WINDOW_SECONDS)
+        attempts = increment_counter(key, settings.login_rate_window_seconds)
     except RedisError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -91,40 +90,38 @@ def require_login_rate_limit(request: Request) -> None:
             headers={"Cache-Control": "no-store"},
         ) from exc
 
-    if attempts > LOGIN_RATE_LIMIT:
+    if attempts > settings.login_rate_limit:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many login requests",
             headers={
-                "Retry-After": str(LOGIN_RATE_WINDOW_SECONDS),
+                "Retry-After": str(settings.login_rate_window_seconds),
                 "Cache-Control": "no-store",
             },
         )
 
 
-def refresh_cookie_secure() -> bool:
-    return os.getenv("REFRESH_COOKIE_SECURE", "true").lower() != "false"
-
-
 def set_refresh_cookie(response: Response, token: str) -> None:
+    settings = get_auth_settings()
     response.set_cookie(
         key="refresh_token",
         value=token,
         httponly=True,
-        secure=refresh_cookie_secure(),
+        secure=settings.refresh_cookie_secure,
         samesite="lax",
-        max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+        max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
         path="/auth",
     )
     response.headers["Cache-Control"] = "no-store"
 
 
 def delete_refresh_cookie(response: Response) -> None:
+    settings = get_auth_settings()
     response.delete_cookie(
         key="refresh_token",
         path="/auth",
         httponly=True,
-        secure=refresh_cookie_secure(),
+        secure=settings.refresh_cookie_secure,
         samesite="lax",
     )
     response.headers["Cache-Control"] = "no-store"

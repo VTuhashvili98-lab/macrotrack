@@ -1,19 +1,16 @@
-import os
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from secrets import token_urlsafe
 
 import jwt
 
-JWT_SECRET_KEY = os.environ["JWT_SECRET_KEY"]
-JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 15
-REFRESH_TOKEN_EXPIRE_DAYS = 30
+from macrotrack.config import JWT_ALGORITHM, get_auth_settings
 
 
 def create_access_token(user_id: int) -> str:
+    settings = get_auth_settings()
     now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    expires_at = now + timedelta(minutes=settings.access_token_expire_minutes)
     payload = {
         "sub": str(user_id),
         "iat": now,
@@ -22,16 +19,17 @@ def create_access_token(user_id: int) -> str:
     }
     return jwt.encode(
         payload=payload,
-        key=JWT_SECRET_KEY,
+        key=settings.jwt_secret_key.get_secret_value(),
         algorithm=JWT_ALGORITHM,
     )
 
 
 def decode_access_token(token: str) -> int | None:
+    settings = get_auth_settings()
     try:
         payload = jwt.decode(
             jwt=token,
-            key=JWT_SECRET_KEY,
+            key=settings.jwt_secret_key.get_secret_value(),
             algorithms=[JWT_ALGORITHM],
             options={
                 "require": ["sub", "iat", "exp", "token_type"],

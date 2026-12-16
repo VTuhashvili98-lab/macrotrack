@@ -7,11 +7,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
+from macrotrack.config import JWT_ALGORITHM, get_auth_settings
 from macrotrack.models.token import RefreshToken
 from macrotrack.models.user import User
 from macrotrack.tokens import (
-    JWT_ALGORITHM,
-    JWT_SECRET_KEY,
     create_access_token,
     decode_access_token,
     hash_refresh_token,
@@ -298,7 +297,7 @@ def test_get_me_with_expired_token(
 
     token = jwt.encode(
         payload=payload,
-        key=JWT_SECRET_KEY,
+        key=get_auth_settings().jwt_secret_key.get_secret_value(),
         algorithm=JWT_ALGORITHM,
     )
 

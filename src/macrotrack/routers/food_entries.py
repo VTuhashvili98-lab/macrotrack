@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Query, status
 from pydantic import AwareDatetime
 
+from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
 from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
 from macrotrack.schemas.food_entry import (
     FoodEntryCreate,
@@ -11,9 +12,6 @@ from macrotrack.schemas.food_entry import (
     FoodEntryUpdate,
 )
 from macrotrack.services.food_entries import (
-    DEFAULT_PAGE_SIZE,
-    MAX_PAGE_OFFSET,
-    MAX_PAGE_SIZE,
     ProductNotFoundError,
     create_food_entry,
     delete_food_entry,

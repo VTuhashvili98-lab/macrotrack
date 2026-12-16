@@ -5,13 +5,11 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy.orm import Session
 
+from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
 from macrotrack.models.product import Product
 from macrotrack.models.user import User
 from macrotrack.schemas.food_entry import FoodEntryCreate, FoodEntryUpdate
 from macrotrack.services.food_entries import (
-    DEFAULT_PAGE_SIZE,
-    MAX_PAGE_OFFSET,
-    MAX_PAGE_SIZE,
     InvalidPeriodError,
     ProductNotFoundError,
     create_food_entry,

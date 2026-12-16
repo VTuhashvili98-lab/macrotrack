@@ -3,9 +3,9 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from macrotrack.config import get_auth_settings
 from macrotrack.models.token import RefreshToken
 from macrotrack.tokens import (
-    REFRESH_TOKEN_EXPIRE_DAYS,
     create_access_token,
     generate_refresh_token,
     hash_refresh_token,
@@ -19,7 +19,7 @@ def issue_refresh_token(
     token = generate_refresh_token()
     token_hash = hash_refresh_token(token)
     now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    expires_at = now + timedelta(days=get_auth_settings().refresh_token_expire_days)
 
     refresh_token = RefreshToken(
         user_id=user_id,
