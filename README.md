@@ -68,6 +68,7 @@ databases, database migrations, automated testing, and continuous integration.
 **Food Diary**
 
 - Create, retrieve, partially update, and delete personal food entries.
+- Copy an entry, a meal category or an entire local day to another date.
 - Categorize entries by meal, filter the diary and calculate totals by meal type.
 - Record a product, portion weight in grams, and timezone-aware consumption time.
 - Restrict all diary operations to the authenticated user's own entries.
@@ -537,6 +538,7 @@ Authorization: Bearer ACCESS_TOKEN
 | Method | Endpoint | Description |
 |---|---|---|
 | POST | `/food-entries` | Create an entry |
+| POST | `/food-entries/copy` | Copy entries to another date |
 | GET | `/food-entries` | List entries in a time period, with pagination |
 | GET | `/food-entries/summary` | Calculate total calories and macronutrients for a period |
 | GET | `/food-entries/summary/by-meal` | Group nutrient totals by meal type for a period |
@@ -572,6 +574,38 @@ Timestamps are normalized to UTC before storage, and PostgreSQL connections use 
 
 PATCH accepts any subset of `product_id`, `grams`, `eaten_at`, and `meal_type`; explicit nulls and extra fields are rejected.
 Successful updates return `200 OK`, and successful deletion returns `204 No Content`.
+
+### Copy entries
+
+Send one of the following JSON bodies to `POST /food-entries/copy` with a user bearer token.
+
+Copy one of your entries:
+
+```json
+{"scope":"entry","entry_id":42,"target_day":"2026-12-16","timezone_name":"Europe/Moscow"}
+```
+
+Copy all breakfasts on a local date (any supported meal category is allowed):
+
+```json
+{"scope":"meal","source_day":"2026-12-15","target_day":"2026-12-16","timezone_name":"Europe/Moscow","meal_type":"breakfast"}
+```
+
+Copy a full day, including uncategorized entries:
+
+```json
+{"scope":"day","source_day":"2026-12-15","target_day":"2026-12-16","timezone_name":"Europe/Moscow"}
+```
+
+The API returns `201` with a count such as `{"copied_count": 3}`. Copies have new IDs and creation
+timestamps. Product references, grams, categories and local clock times are preserved. Both dates use
+the supplied IANA zone. Source days run from local midnight to the next day (exclusive). Repeated
+target times use the first occurrence. If a time does not exist, the entire request fails with 422.
+
+The operation appends to the destination. Existing entries remain unchanged. Repeating the request
+adds more copies, so avoid automatic retries. The limit is 1,000 entries per operation, independent
+of list pagination. There is no partial copy. Invalid input, identical dates, unsupported calendar
+boundaries and oversized selections return 422. Missing, inaccessible or empty sources return 404.
 
 ### Meal categories
 
@@ -907,6 +941,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 **Phase 3 — Food Diary**
 
 - [x] Meal categories and grouped nutrient totals
+- [x] Atomic entry, meal and day copying
 - [x] Food entries with quantities in grams
 - [x] Daily calorie and macronutrient totals
 - [x] Paginated diary history
