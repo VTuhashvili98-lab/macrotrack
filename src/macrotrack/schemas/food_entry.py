@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     AwareDatetime,
@@ -12,6 +12,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from macrotrack.schemas.time import UtcTimestamp
 
+MealType = Literal["breakfast", "lunch", "dinner", "snack", "unassigned"]
 ProductId = Annotated[int, Field(strict=True, ge=1, le=2_147_483_647)]
 PortionGrams = Annotated[Decimal, Field(gt=0, max_digits=8, decimal_places=2)]
 
@@ -22,6 +23,7 @@ class FoodEntryCreate(BaseModel):
     product_id: ProductId
     grams: PortionGrams
     eaten_at: UtcTimestamp
+    meal_type: MealType = "unassigned"
 
 
 class FoodEntryRead(BaseModel):
@@ -30,6 +32,7 @@ class FoodEntryRead(BaseModel):
     id: int
     product_id: int
     product_name: str
+    meal_type: MealType = "unassigned"
     grams: Decimal
     eaten_at: AwareDatetime
     created_at: AwareDatetime
@@ -47,6 +50,10 @@ class FoodEntrySummary(BaseModel):
     carbs: Decimal
 
 
+class MealSummary(FoodEntrySummary):
+    meal_type: MealType
+
+
 class FoodEntryUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -54,6 +61,7 @@ class FoodEntryUpdate(BaseModel):
     product_id: ProductId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     grams: PortionGrams | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     eaten_at: UtcTimestamp | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    meal_type: MealType | SkipJsonSchema[None] = Field(default_factory=lambda: None)
 
     @model_validator(mode="after")
     def validate_null_values(self) -> Self:

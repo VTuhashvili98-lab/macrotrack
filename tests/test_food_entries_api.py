@@ -476,8 +476,85 @@ def test_diary_patch_openapi(client: TestClient) -> None:
         "FoodEntryUpdate"
     ]
     assert not schema.get("required")
-    for field in ("product_id", "grams", "eaten_at"):
+    for field in ("product_id", "grams", "eaten_at", "meal_type"):
         prop = schema["properties"][field]
         assert "default" not in prop
         assert prop.get("type") != "null"
         assert all(item.get("type") != "null" for item in prop.get("anyOf", []))
+
+
+@pytest.mark.parametrize("meal", ["breakfast", "lunch", "dinner", "snack"])
+def test_meal_assignment(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    meal: str,
+) -> None:
+    owner, other, product_id = diary_api_data
+    entry_id = _create_entry(client, owner, product_id)
+    url = f"/food-entries/{entry_id}"
+    assert client.get(url, headers=owner).json()["meal_type"] == "unassigned"
+    patch = {"meal_type": meal}
+    assert client.patch(url, headers=other, json=patch).status_code == 404
+    assert client.patch(url, headers=owner, json=patch).json()["meal_type"] == meal
+    updated = client.patch(url, headers=owner, json={"grams": "100"})
+    assert updated.json()["meal_type"] == meal
+    reset = client.patch(url, headers=owner, json={"meal_type": "unassigned"})
+    assert reset.json()["meal_type"] == "unassigned"
+
+
+@pytest.mark.parametrize("invalid", ["brunch", "", None, 1])
+def test_invalid_meal(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    invalid: object,
+) -> None:
+    owner, _, product_id = diary_api_data
+    payload = {**_payload(product_id), "meal_type": invalid}
+    assert client.post("/food-entries", headers=owner, json=payload).status_code == 422
+    entry_id = _create_entry(client, owner, product_id)
+    url = f"/food-entries/{entry_id}"
+    response = client.patch(url, headers=owner, json={"meal_type": invalid})
+    assert response.status_code == 422
+    assert client.get(url, headers=owner).json()["meal_type"] == "unassigned"
+
+
+def test_meal_filter_and_totals(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, other, product_id = diary_api_data
+    url = "/food-entries/summary/by-meal"
+    period = {"start": START, "end": END}
+    assert client.get(url, params=period).status_code == 401
+    assert client.get(url, headers=owner, params=period).json() == []
+    invalid = {"start": END, "end": START}
+    assert client.get(url, headers=owner, params=invalid).status_code == 422
+    ids = []
+    for headers, meal, timestamp in [
+        (owner, "breakfast", START),
+        (owner, "breakfast", EATEN_AT),
+        (owner, "lunch", EATEN_AT),
+        (owner, "snack", END),
+        (other, "breakfast", EATEN_AT),
+    ]:
+        payload = {**_payload(product_id, timestamp), "meal_type": meal}
+        created = client.post("/food-entries", headers=headers, json=payload)
+        assert created.status_code == 201
+        assert created.json()["meal_type"] == meal
+        ids.append(created.json()["id"])
+    _create_entry(client, owner, product_id)
+
+    params = {**period, "meal_type": "breakfast", "limit": 1, "offset": 1}
+    page = client.get("/food-entries", headers=owner, params=params)
+    assert [row["id"] for row in page.json()] == [ids[0]]
+    params["meal_type"] = "invalid"
+    assert client.get("/food-entries", headers=owner, params=params).status_code == 422
+
+    response = client.get(url, headers=owner, params=period)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    groups = response.json()
+    assert [row["meal_type"] for row in groups] == ["breakfast", "lunch", "unassigned"]
+    assert Decimal(groups[0]["calories"]) == 550
+    total = client.get("/food-entries/summary", headers=owner, params=period).json()
+    for field in ("calories", "protein", "fat", "carbs"):
+        assert sum(Decimal(row[field]) for row in groups) == Decimal(total[field])

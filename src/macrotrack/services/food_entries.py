@@ -13,6 +13,8 @@ from macrotrack.schemas.food_entry import (
     FoodEntryRead,
     FoodEntrySummary,
     FoodEntryUpdate,
+    MealSummary,
+    MealType,
 )
 from macrotrack.time_utils import to_utc
 
@@ -34,6 +36,7 @@ def _read_entries(
     end: datetime | None = None,
     limit: int | None = None,
     offset: int = 0,
+    meal_type: MealType | None = None,
 ) -> list[FoodEntryRead]:
     portion = FoodEntry.grams / 100
 
@@ -43,6 +46,7 @@ def _read_entries(
             FoodEntry.product_id,
             Product.name.label("product_name"),
             FoodEntry.grams,
+            FoodEntry.meal_type,
             FoodEntry.eaten_at,
             FoodEntry.created_at,
             (Product.calories * portion).label("calories"),
@@ -61,12 +65,41 @@ def _read_entries(
         statement = statement.where(FoodEntry.eaten_at >= start)
     if end is not None:
         statement = statement.where(FoodEntry.eaten_at < end)
+    if meal_type is not None:
+        statement = statement.where(FoodEntry.meal_type == meal_type)
     if limit is not None:
         statement = statement.limit(limit).offset(offset)
 
     return [
         FoodEntryRead.model_validate(row._mapping) for row in session.execute(statement)
     ]
+
+
+def summarize_meals(
+    session: Session, user_id: int, start: datetime, end: datetime
+) -> list[MealSummary]:
+    start, end = _normalize_period(start, end)
+    portion = FoodEntry.grams / 100
+    statement = (
+        select(
+            FoodEntry.meal_type,
+            func.sum(Product.calories * portion).label("calories"),
+            func.sum(Product.protein * portion).label("protein"),
+            func.sum(Product.fat * portion).label("fat"),
+            func.sum(Product.carbs * portion).label("carbs"),
+        )
+        .select_from(FoodEntry)
+        .join(Product, FoodEntry.product_id == Product.id)
+        .where(
+            FoodEntry.user_id == user_id,
+            FoodEntry.eaten_at >= start,
+            FoodEntry.eaten_at < end,
+        )
+        .group_by(FoodEntry.meal_type)
+        .order_by(FoodEntry.meal_type)
+    )
+    rows = session.execute(statement).mappings()
+    return [MealSummary.model_validate(row) for row in rows]
 
 
 def get_food_entry(
@@ -97,6 +130,7 @@ def list_food_entries(
     *,
     limit: int = DEFAULT_PAGE_SIZE,
     offset: int = 0,
+    meal_type: MealType | None = None,
 ) -> list[FoodEntryRead]:
     start, end = _normalize_period(start, end)
     if not 1 <= limit <= MAX_PAGE_SIZE:
@@ -105,7 +139,13 @@ def list_food_entries(
         raise ValueError("Invalid page offset")
 
     return _read_entries(
-        session, user_id, start=start, end=end, limit=limit, offset=offset
+        session,
+        user_id,
+        start=start,
+        end=end,
+        limit=limit,
+        offset=offset,
+        meal_type=meal_type,
     )
 
 
@@ -185,6 +225,7 @@ def create_food_entry(
         user_id=user_id,
         product_id=data.product_id,
         grams=data.grams,
+        meal_type=data.meal_type,
         eaten_at=data.eaten_at,
     )
     session.add(entry)
@@ -200,6 +241,8 @@ def update_food_entry(
 
     if data.product_id is not None:
         entry.product_id = data.product_id
+    if data.meal_type is not None:
+        entry.meal_type = data.meal_type
     if data.grams is not None:
         entry.grams = data.grams
     if data.eaten_at is not None:

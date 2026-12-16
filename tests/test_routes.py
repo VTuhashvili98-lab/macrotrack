@@ -13,6 +13,7 @@ def test_api_route_contract() -> None:
         "/auth/logout": {"post"},
         "/food-entries": {"get", "post"},
         "/food-entries/summary": {"get"},
+        "/food-entries/summary/by-meal": {"get"},
         "/nutrition-goals": {"get", "put", "delete"},
         "/nutrition-goals/progress": {"get"},
         "/food-entries/{entry_id}": {"get", "patch", "delete"},
