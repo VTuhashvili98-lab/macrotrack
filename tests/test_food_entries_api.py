@@ -699,3 +699,106 @@ def test_copy_dst(
     fall = {"start": "2026-11-01T04:00:00Z", "end": "2026-11-02T05:00:00Z"}
     rows = client.get("/food-entries", headers=owner, params=fall).json()
     assert [datetime.fromisoformat(row["eaten_at"]).hour for row in rows] == [7, 5]
+
+
+def test_analytics_includes_empty_days_and_only_owner_entries(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, other, product_id = diary_api_data
+    for headers, timestamp in [
+        (owner, "2026-12-13T20:59:59Z"),
+        (owner, "2026-12-13T21:00:00Z"),
+        (owner, "2026-12-14T20:59:59Z"),
+        (other, "2026-12-14T21:00:00Z"),
+        (owner, "2026-12-15T21:00:00Z"),
+        (owner, "2026-12-16T21:00:00Z"),
+    ]:
+        response = client.post(
+            "/food-entries", headers=headers, json=_payload(product_id, timestamp)
+        )
+        assert response.status_code == 201
+
+    params = {
+        "start": "2026-12-14",
+        "end": "2026-12-17",
+        "timezone_name": "Europe/Moscow",
+    }
+    response = client.get("/nutrition-analytics", headers=owner, params=params)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    data = response.json()
+    assert all(data[key] == value for key, value in params.items())
+    days = data["days"]
+    assert [row["day"] for row in days] == ["2026-12-14", "2026-12-15", "2026-12-16"]
+    portion = {"calories": 275, "protein": 10, "fat": 2.5, "carbs": 52.5}
+    for key, amount in portion.items():
+        assert [Decimal(row[key]) for row in days] == [2 * amount, 0, amount]
+        assert Decimal(data["totals"][key]) == 3 * amount
+        assert Decimal(data["averages"][key]) == amount
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "last_second", "next_midnight"),
+    [
+        ("2026-03-08", "2026-03-09", "2026-03-09T03:59:59Z", "2026-03-09T04:00:00Z"),
+        ("2026-11-01", "2026-11-02", "2026-11-02T04:59:59Z", "2026-11-02T05:00:00Z"),
+    ],
+)
+def test_analytics_dst_boundaries(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    start: str,
+    end: str,
+    last_second: str,
+    next_midnight: str,
+) -> None:
+    owner, _, product_id = diary_api_data
+    for timestamp in (last_second, next_midnight):
+        response = client.post(
+            "/food-entries", headers=owner, json=_payload(product_id, timestamp)
+        )
+        assert response.status_code == 201
+
+    params = {"start": start, "end": end, "timezone_name": "America/New_York"}
+    response = client.get("/nutrition-analytics", headers=owner, params=params)
+    assert response.status_code == 200
+    assert Decimal(response.json()["totals"]["calories"]) == 275
+
+
+def test_analytics_empty_leap_year_and_authentication(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, _, _ = diary_api_data
+    params = {"start": "2024-01-01", "end": "2025-01-01", "timezone_name": "UTC"}
+    assert client.get("/nutrition-analytics", params=params).status_code == 401
+    response = client.get("/nutrition-analytics", headers=owner, params=params)
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["days"]) == 366
+    assert data["days"][59]["day"] == "2024-02-29"
+    assert all(Decimal(value) == 0 for value in data["averages"].values())
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "zone"),
+    [
+        ("2026-01-01", "2026-01-01", "UTC"),
+        ("2026-01-02", "2026-01-01", "UTC"),
+        ("2024-01-01", "2025-01-02", "UTC"),
+        ("2026-01-01T00:00:00Z", "2026-01-02", "UTC"),
+        ("2026-01-01", "2026-01-02", "Invalid/Zone"),
+        ("2011-12-29", "2012-01-01", "Pacific/Apia"),
+    ],
+)
+def test_analytics_rejects_invalid_period(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    start: str,
+    end: str,
+    zone: str,
+) -> None:
+    owner, _, _ = diary_api_data
+    params = {"start": start, "end": end, "timezone_name": zone}
+    response = client.get("/nutrition-analytics", headers=owner, params=params)
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "no-store"

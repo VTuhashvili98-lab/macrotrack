@@ -17,6 +17,7 @@ def test_api_route_contract() -> None:
         "/food-entries/copy": {"post"},
         "/food-entries/summary": {"get"},
         "/food-entries/summary/by-meal": {"get"},
+        "/nutrition-analytics": {"get"},
         "/nutrition-goals": {"get", "put", "delete"},
         "/nutrition-goals/progress": {"get"},
         "/food-entries/{entry_id}": {"get", "patch", "delete"},

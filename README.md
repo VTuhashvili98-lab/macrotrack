@@ -136,6 +136,7 @@ macrotrack/
 │   │   ├── favorites.py
 │   │   ├── food_entries.py
 │   │   ├── health.py
+│   │   ├── nutrition_analytics.py
 │   │   ├── nutrition_goals.py
 │   │   ├── products.py
 │   │   └── users.py
@@ -681,6 +682,25 @@ cannot be deleted; attempting to do so returns `409 Conflict`.
 - Validation errors return `detail` as a list for request validation or a string for an invalid period.
 - Successful diary responses and handled diary validation and not-found errors include `Cache-Control: no-store`.
 
+## Nutrition Analytics API
+
+```http
+GET /nutrition-analytics?start=2026-12-14&end=2026-12-21&timezone_name=Europe/Moscow
+Authorization: Bearer <access_token>
+```
+
+This example covers December 14 through 20 in Moscow. Supply local dates in
+`YYYY-MM-DD` format and an IANA time zone. The first date is included and the
+end date is excluded. Invalid zones, skipped calendar days and periods outside
+1–366 days return `422`. No nutrition goal is required.
+
+The response echoes the three parameters. `days` lists each local date in
+chronological order with `day`, `calories`, `protein`, `fat` and `carbs`.
+`totals` and `averages` contain the same four nutrients as decimal strings.
+Empty days count as zero. For example, 2100 kcal over three days with one
+empty day gives 700 kcal per day. Each day counts once even across DST changes.
+Only the authenticated user's entries are included, using current product values.
+
 ## Nutrition Goals and Progress API
 
 All endpoints require `Authorization: Bearer ACCESS_TOKEN`. The user ID is derived from the access token.
@@ -947,6 +967,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] Paginated diary history
 - [x] Daily nutritional progress against personal goals
 - [x] Weekly and monthly nutritional progress
+- [x] Daily nutrition analytics with period totals and averages
 - [ ] Historical nutrition goals
 
 **Phase 4 — Future Improvements**
