@@ -72,7 +72,7 @@ databases, database migrations, automated testing, and continuous integration.
 - Categorize entries by meal, filter the diary and calculate totals by meal type.
 - Record a product, portion weight in grams, and timezone-aware consumption time.
 - Restrict all diary operations to the authenticated user's own entries.
-- Calculate calories, protein, fat, and carbohydrates from the product snapshot stored with each diary entry.
+- Calculate calories, protein, fat, and carbohydrates from the product or recipe snapshot stored with each diary entry.
 - Aggregate nutritional totals for a selected time period in PostgreSQL.
 - Paginate diary entries with bounded `limit` and `offset` parameters.
 - Prevent deletion of products referenced by food entries.
@@ -603,9 +603,9 @@ Content-Type: application/json
 }
 ```
 
-Successful creation returns `201 Created` with the entry ID, product ID and name, portion weight, consumption
+Successful creation returns `201 Created` with the entry ID, product or recipe ID and name, portion weight, consumption
 and creation timestamps, and calculated nutritional values. The portion must be positive, no greater than
-999999.99 grams, and have at most two decimal places. The product must exist. For both POST and PATCH, `product_id` must be a JSON
+999999.99 grams, and have at most two decimal places. The product must exist, or the recipe must belong to the authenticated user. For both POST and PATCH, source IDs must be a JSON
 integer from 1 to 2147483647. Booleans, strings and floating-point values return `422`. The user ID is derived from
 the access token, never accepted from the request body.
 
@@ -613,7 +613,20 @@ the access token, never accepted from the request body.
 naive datetimes and timestamps that cannot be represented in UTC (years 1–9999) are rejected with 422.
 Timestamps are normalized to UTC before storage, and PostgreSQL connections use UTC.
 
-PATCH accepts any nonempty subset of `product_id`, `grams`, `eaten_at`, and `meal_type`; explicit nulls and extra fields are rejected.
+To log a personal recipe instead, use the same endpoint with exactly one source:
+
+```json
+{
+  "recipe_id": 12,
+  "grams": "150.00",
+  "eaten_at": "2026-12-15T12:30:00+03:00",
+  "meal_type": "lunch"
+}
+```
+
+Responses contain both source ID/name pairs; the unused pair is null. Unknown or other users'
+recipe IDs return 404. POST requires exactly one ID; PATCH accepts at most one.
+PATCH accepts any nonempty subset of `product_id`, `recipe_id`, `grams`, `eaten_at`, and `meal_type`; explicit nulls and extra fields are rejected.
 Successful updates return `200 OK`, and successful deletion returns `204 No Content`.
 
 ### Copy entries
@@ -711,25 +724,33 @@ values are serialized as strings; clients should not assume a fixed number of de
 
 ### Diary history
 
-When you add an entry, the server saves the product name and all four nutritional values per
-100 g from the catalog at write time, even for a backdated entry. The portion calculation is
+When you add an entry, the server saves the product or recipe name and all four nutritional
+values per 100 g at write time, even for a backdated entry. For recipes, these are the current
+recipe calculation's per-100-g values rounded to two decimal places (as in the recipe response).
+Scaling that snapshot may differ slightly from the live recipe's directly rounded portion. The portion calculation is
 `saved nutrient per 100 g * grams / 100`. Catalog edits affect new entries and live recipes.
 They leave existing entries, summaries, progress and analytics unchanged.
 
-Changing grams, time or category keeps the snapshot. Resubmitting the same product ID also
-keeps it. Choosing a different ID replaces all five fields together. Copies preserve the
-original snapshot. The API rejects client-supplied snapshot fields. The product reference
-remains required, so deleting a referenced product returns `409 Conflict`.
+Changing grams, time or category keeps the snapshot. Resubmitting the same source ID also
+keeps it. Choosing a different source replaces the ID, name and nutrients together. Copies
+preserve the original snapshot, including for deleted recipes. The API rejects client-supplied
+snapshot fields. Product-backed records still restrict product deletion (409); recipe IDs are
+historical identifiers rather than foreign keys, so deleting a recipe does not delete diary history.
+Both source types count toward meal summaries, analytics and daily/weekly/monthly progress.
 
 Revision `d4fc682b9a10` fills existing entries from the catalog at migration time. Older
 product versions cannot be recovered. Stop old writers before upgrading, since the new
 columns are required. The migration rewrites and locks the diary table. Downgrading drops
 the snapshots and loses historical values, so back up the database before rollback.
 
+Revision `f2a1e7c803bd` adds recipe identity and widens snapshot numeric columns, retaining
+existing product entries. Stop old application processes before upgrading. Downgrade is
+intentionally blocked if any recipe diary entries remain, to prevent loss of history.
+
 ### Errors
 
 - `401 Unauthorized`: missing or invalid access token.
-- `404 Not Found`: nonexistent product or nonexistent/inaccessible diary entry.
+- `404 Not Found`: nonexistent product or nonexistent/inaccessible recipe or diary entry.
 - `422 Unprocessable Content`: invalid request fields, period, or pagination.
 - Validation errors return `detail` as a list for request validation or a string for an invalid period.
 - Successful diary responses and handled diary validation and not-found errors include `Cache-Control: no-store`.
@@ -1022,6 +1043,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] Daily nutritional progress against personal goals
 - [x] Weekly and monthly nutritional progress
 - [x] Personal recipes, ingredient lists and portion calculations
+- [x] Recipe portions in diary with historical snapshots
 - [x] Daily nutrition analytics with period totals and averages
 - [ ] Historical nutrition goals
 

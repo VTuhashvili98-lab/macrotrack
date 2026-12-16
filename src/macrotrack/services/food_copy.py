@@ -37,6 +37,8 @@ def _prepare_copies(
         FoodEntry.meal_type,
         FoodEntry.eaten_at,
         FoodEntry.product_name,
+        FoodEntry.recipe_id,
+        FoodEntry.recipe_name,
         FoodEntry.calories_per_100g,
         FoodEntry.protein_per_100g,
         FoodEntry.fat_per_100g,

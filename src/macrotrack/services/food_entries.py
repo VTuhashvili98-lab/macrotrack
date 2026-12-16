@@ -19,6 +19,7 @@ from macrotrack.schemas.food_entry import (
     MealSummary,
     MealType,
 )
+from macrotrack.services.recipes import get_recipe
 from macrotrack.time_utils import to_utc
 
 
@@ -48,6 +49,8 @@ def _read_entries(
             FoodEntry.id,
             FoodEntry.product_id,
             FoodEntry.product_name,
+            FoodEntry.recipe_id,
+            FoodEntry.recipe_name,
             FoodEntry.grams,
             FoodEntry.meal_type,
             FoodEntry.eaten_at,
@@ -226,12 +229,27 @@ def _snapshot_product(session: Session, entry: FoodEntry, product_id: int) -> No
     )
     if product is None:
         raise ProductNotFoundError("Product not found")
+    entry.recipe_id = None
+    entry.recipe_name = None
     entry.product_id = product.id
     entry.product_name = product.name
     entry.calories_per_100g = product.calories
     entry.protein_per_100g = product.protein
     entry.fat_per_100g = product.fat
     entry.carbs_per_100g = product.carbs
+
+
+def _snapshot_recipe(session: Session, entry: FoodEntry, recipe_id: int) -> None:
+    # get_recipe reads the recipe and all ingredients in one SQL statement.
+    recipe = get_recipe(session, entry.user_id, recipe_id)
+    entry.product_id = None
+    entry.product_name = None
+    entry.recipe_id = recipe.id
+    entry.recipe_name = recipe.name
+    entry.calories_per_100g = recipe.per_100g.calories
+    entry.protein_per_100g = recipe.per_100g.protein
+    entry.fat_per_100g = recipe.per_100g.fat
+    entry.carbs_per_100g = recipe.per_100g.carbs
 
 
 def create_food_entry(
@@ -244,7 +262,12 @@ def create_food_entry(
             meal_type=data.meal_type,
             eaten_at=data.eaten_at,
         )
-        _snapshot_product(session, entry, data.product_id)
+        if data.product_id is not None:
+            _snapshot_product(session, entry, data.product_id)
+        elif data.recipe_id is not None:
+            _snapshot_recipe(session, entry, data.recipe_id)
+        else:
+            raise ValueError("Missing food source")
         session.add(entry)
         return _read_saved_entry(session, entry)
 
@@ -259,6 +282,8 @@ def update_food_entry(
 
         if data.product_id is not None and data.product_id != entry.product_id:
             _snapshot_product(session, entry, data.product_id)
+        if data.recipe_id is not None and data.recipe_id != entry.recipe_id:
+            _snapshot_recipe(session, entry, data.recipe_id)
         if data.meal_type is not None:
             entry.meal_type = data.meal_type
         if data.grams is not None:
