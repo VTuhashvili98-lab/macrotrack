@@ -1,4 +1,6 @@
+from calendar import monthrange
 from datetime import date, datetime, time, timedelta, timezone
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 
@@ -64,3 +66,26 @@ def calendar_day_bounds(day: date, zone: ZoneInfo) -> tuple[datetime, datetime]:
     if start.date() != day or to_utc(start) >= to_utc(end):
         raise InvalidCalendarDayError("Calendar day has no duration")
     return _serializable_boundary(start), _serializable_boundary(end)
+
+
+ProgressPeriod = Literal["day", "week", "month"]
+
+
+def calendar_period_bounds(
+    day: date, zone: ZoneInfo, period: ProgressPeriod
+) -> tuple[datetime, datetime, int]:
+    """Return local bounds and the number of calendar days, independent of DST."""
+    if period == "day":
+        first, days = day, 1
+    elif period == "week":
+        first, days = day - timedelta(days=day.weekday()), 7
+    elif period == "month":
+        first, days = day.replace(day=1), monthrange(day.year, day.month)[1]
+    else:
+        raise ValueError("Invalid progress period")
+
+    # Apply the same skipped/discontinuous date policy as daily progress.
+    start, end = calendar_day_bounds(first, zone)
+    for offset in range(1, days):
+        _, end = calendar_day_bounds(first + timedelta(days=offset), zone)
+    return start, end, days

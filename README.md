@@ -8,7 +8,7 @@ carbohydrates.
 MacroTrack is currently under active development. The API includes a product catalog with nutritional values per
 100 grams, user registration, token-based authentication, Redis-backed login rate limiting, and a personal food
 diary with automatic nutritional calculations and totals for a selected time period, personal daily nutrition goals,
-and timezone-aware daily progress tracking.
+and timezone-aware daily, weekly, and monthly progress tracking.
 
 The project also serves as a practical backend development portfolio project, focusing on API design, relational
 databases, database migrations, automated testing, and continuous integration.
@@ -78,7 +78,7 @@ databases, database migrations, automated testing, and continuous integration.
 
 - Create, retrieve, replace, and delete one daily nutrition goal per user.
 - Atomically create or replace goals using PostgreSQL UPSERT.
-- Calculate daily progress for calories, protein, fat, and carbohydrates.
+- Calculate daily, weekly, and monthly progress for calories, protein, fat, and carbohydrates.
 - Support calendar days in named IANA time zones, including daylight saving transitions.
 - Report consumed amounts, remaining amounts, and completion percentages.
 
@@ -109,7 +109,6 @@ databases, database migrations, automated testing, and continuous integration.
 
 - Refresh-token family management and absolute session expiry.
 - Optional meal grouping and additional portion units.
-- Weekly and monthly nutritional progress tracking.
 - Historical nutrition goals.
 - Product submission requests with administrator review.
 
@@ -615,7 +614,7 @@ All endpoints require `Authorization: Bearer ACCESS_TOKEN`. The user ID is deriv
 | GET | `/nutrition-goals` | Retrieve the current daily goal | 200 |
 | PUT | `/nutrition-goals` | Create or fully replace the daily goal | 200 |
 | DELETE | `/nutrition-goals` | Delete the current goal | 204 |
-| GET | `/nutrition-goals/progress` | Calculate progress for a calendar day | 200 |
+| GET | `/nutrition-goals/progress` | Calculate daily, weekly, or monthly progress | 200 |
 
 ### Set a daily goal
 
@@ -643,7 +642,7 @@ PUT uses an atomic PostgreSQL UPSERT and returns the four targets plus timezone-
 `created_at` and `updated_at` timestamps. GET returns the same response structure.
 DELETE returns an empty response body.
 
-### Daily progress
+### Calendar progress
 
 ```http
 GET /nutrition-goals/progress?day=2026-12-15&timezone_name=Europe/Moscow
@@ -652,10 +651,23 @@ Authorization: Bearer ACCESS_TOKEN
 
 | Parameter | Description |
 |---|---|
-| `day` | Required calendar date (YYYY-MM-DD) |
+| `day` | Required local date (YYYY-MM-DD) within the desired period |
+| `period` | Optional `day` (default), `week`, or `month` |
 | `timezone_name` | Required IANA time zone name, 1–255 characters |
 
-Example response:
+Use the same endpoint and bearer token for longer periods:
+
+```http
+GET /nutrition-goals/progress?day=2026-12-15&timezone_name=Europe/Moscow&period=week
+GET /nutrition-goals/progress?day=2026-12-15&timezone_name=Europe/Moscow&period=month
+```
+
+The week runs from Monday 14 December to Monday 21 December (exclusive) in this example.
+The month runs from 1 December to 1 January (exclusive). Targets cover the **entire** period,
+including future days. The response contains one aggregate per nutrient for the period.
+Omitting `period` is equivalent to `period=day`.
+
+Example daily response:
 
 ```json
 {
@@ -671,30 +683,29 @@ Example response:
 The service accepts `day` only as a calendar date (not a Unix timestamp or datetime). It derives local calendar-day
 boundaries using Python's `ZoneInfo`. The interval is half-open: `start <= eaten_at < end`. A day can span
 23 or 25 hours during daylight saving transitions. A missing midnight starts at the first real local instant;
-a repeated midnight uses the earliest occurrence. Skipped days and rare historical day boundaries that cannot
-be represented by one continuous interval are rejected. Historical offsets with seconds are returned in UTC,
+a repeated midnight uses the earliest occurrence. A period containing a skipped or discontinuous local day returns 422. Historical offsets with seconds are returned in UTC,
 so JSON serialization does not lose offset precision. The server environment must provide IANA time zone data.
 
 For each nutrient:
 
-- `target`: current daily goal.
-- `consumed`: total from the user's diary for the requested day, independent of pagination.
+- `target`: current daily goal multiplied by the number of local calendar days (1, 7, or 28–31).
+  A DST transition does not change the multiplier.
+- `consumed`: total from the user's diary for the requested period, independent of pagination.
 - `remaining`: target minus consumed; may be negative.
 - `percentage`: consumed divided by target, multiplied by 100; may exceed 100.
   A zero target produces JSON `null` instead of a percentage.
 
-An empty diary day returns zero consumption. Decimal values are serialized as strings without a
+An empty period returns zero consumption. Decimal values are serialized as strings without a
 guaranteed fixed scale or explicit percentage rounding.
 
-Progress is calculated on demand using existing goals and diary summary services; no separate
-progress table is needed. Historical days are compared against the **current** goal and current
-product nutritional values. Goal history and weekly/monthly progress are not implemented yet.
+One SQL statement reads the current goal and totals for the authenticated user. Historical periods
+use the current goal and current product nutritional values. Goal history is not implemented yet.
 
 ### Errors
 
 - `401 Unauthorized`: missing or invalid access token.
 - `404 Not Found`: no goal exists for the current user (GET, DELETE, or progress).
-- `422 Unprocessable Content`: invalid goal data, date, or time zone, including skipped calendar days.
+- `422 Unprocessable Content`: invalid goal data, date, period, or time zone, including skipped calendar days.
 - Successful responses and handled validation and not-found errors include `Cache-Control: no-store`.
 
 ## Testing
@@ -857,7 +868,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] Daily calorie and macronutrient totals
 - [x] Paginated diary history
 - [x] Daily nutritional progress against personal goals
-- [ ] Weekly and monthly nutritional progress
+- [x] Weekly and monthly nutritional progress
 - [ ] Historical nutrition goals
 
 **Phase 4 — Future Improvements**
@@ -878,8 +889,8 @@ This approach helps keep the main branch organized and makes changes easier to r
 **Status: Active development — MVP**
 
 The backend supports the product catalog, user registration, access and refresh tokens, login rate limiting,
-food diary CRUD, nutritional summaries, personal daily goals, and daily progress tracking.
-Weekly and monthly progress, historical goals, and deployment are upcoming.
+food diary CRUD, nutritional summaries, personal daily goals, and daily, weekly, and monthly progress tracking.
+Historical goals and deployment are upcoming.
 
 ## Author
 
