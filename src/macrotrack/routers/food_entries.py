@@ -25,6 +25,7 @@ from macrotrack.services.food_entries import (
     summarize_meals,
     update_food_entry,
 )
+from macrotrack.services.recipes import RecipeNotFound
 
 router = APIRouter(
     prefix="/food-entries",
@@ -55,6 +56,8 @@ def create_entry(
         return create_food_entry(session, user.id, data)
     except ProductNotFoundError as exc:
         raise _not_found("Product not found") from exc
+    except RecipeNotFound as exc:
+        raise _not_found("Recipe not found") from exc
 
 
 @router.get("", response_model=list[FoodEntryRead])
@@ -125,6 +128,8 @@ def update_entry(
         entry = update_food_entry(session, user.id, entry_id, data)
     except ProductNotFoundError as exc:
         raise _not_found("Product not found") from exc
+    except RecipeNotFound as exc:
+        raise _not_found("Recipe not found") from exc
 
     if entry is None:
         raise _not_found("Food entry not found")

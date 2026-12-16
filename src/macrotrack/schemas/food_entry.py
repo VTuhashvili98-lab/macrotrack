@@ -18,20 +18,35 @@ PortionGrams = Annotated[Decimal, Field(gt=0, max_digits=8, decimal_places=2)]
 
 
 class FoodEntryCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "oneOf": [{"required": ["product_id"]}, {"required": ["recipe_id"]}]
+        },
+    )
 
-    product_id: BodyId
+    product_id: BodyId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    recipe_id: BodyId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     grams: PortionGrams
     eaten_at: UtcTimestamp
     meal_type: MealType = "unassigned"
+
+    @model_validator(mode="after")
+    def validate_source(self) -> Self:
+        sources = self.model_fields_set & {"product_id", "recipe_id"}
+        if len(sources) != 1 or (self.product_id is None and self.recipe_id is None):
+            raise ValueError("Provide exactly one non-null product_id or recipe_id")
+        return self
 
 
 class FoodEntryRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    product_id: int
-    product_name: str
+    product_id: int | None
+    product_name: str | None
+    recipe_id: int | None = None
+    recipe_name: str | None = None
     meal_type: MealType = "unassigned"
     grams: Decimal
     eaten_at: AwareDatetime
@@ -59,12 +74,15 @@ class FoodEntryUpdate(BaseModel):
 
     # Omitted fields have no OpenAPI default. Explicit nulls are rejected below.
     product_id: BodyId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    recipe_id: BodyId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     grams: PortionGrams | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     eaten_at: UtcTimestamp | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     meal_type: MealType | SkipJsonSchema[None] = Field(default_factory=lambda: None)
 
     @model_validator(mode="after")
     def validate_null_values(self) -> Self:
+        if {"product_id", "recipe_id"} <= self.model_fields_set:
+            raise ValueError("Provide at most one food source")
         if not self.model_fields_set:
             raise ValueError("Provide at least one field")
         for field_name in self.model_fields_set:
