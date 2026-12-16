@@ -28,7 +28,7 @@ databases, database migrations, automated testing, and continuous integration.
 | Redis 8        | Login rate limiting                           |
 | uv             | Dependency and Python environment management  |
 | pytest         | Automated testing                             |
-| Ruff           | Code linting                                  |
+| Ruff           | Code linting and formatting                    |
 | mypy           | Static type checking                          |
 | GitHub Actions | Continuous integration                        |
 | pwdlib / Argon2 | Password hashing                              |
@@ -101,9 +101,9 @@ databases, database migrations, automated testing, and continuous integration.
 - Automated tests with pytest and FastAPI TestClient.
 - A separate PostgreSQL database for testing with per-test transaction rollback and SQLAlchemy savepoints.
 - Tests for registration service logic, HTTP responses, password hashing, and schema validation.
-- Ruff linting and strict mypy checks.
+- Ruff linting and formatting checks, and strict mypy checks.
 - PostgreSQL integration tests covering diary ownership, aggregation, pagination, and concurrent updates.
-- GitHub Actions CI for Pull Requests targeting `main`.
+- GitHub Actions CI for pull requests targeting `main` and pushes to `main`, using locked dependencies.
 
 ### Planned
 
@@ -140,8 +140,10 @@ macrotrack/
 │   ├── main.py            # Application assembly and exception handlers
 │   ├── redis_client.py
 │   ├── security.py
+│   ├── time_utils.py     # UTC and calendar-day boundary handling
 │   └── tokens.py
 ├── tests/
+│   └── conftest.py       # Integration test engines, sessions and dependency overrides
 ├── .env.example
 ├── alembic.ini
 ├── compose.yaml
@@ -149,6 +151,22 @@ macrotrack/
 ├── README.md
 └── uv.lock
 ```
+
+## Architecture
+
+HTTP requests are handled by FastAPI routers. Shared dependencies supply a database session, authenticate
+users or administrators, and apply authentication policies. Pydantic schemas validate request data and
+serialize responses. Service functions implement business rules and SQL queries using SQLAlchemy models
+and PostgreSQL; Redis stores the temporary login rate-limit counters.
+
+Each request uses its own SQLAlchemy session via `get_session()`. Write operations explicitly commit their
+transactions; the session dependency closes the session rather than implicitly committing it. Application
+and test session factories share `expire_on_commit=False`. Tests use separate PostgreSQL and Redis databases.
+
+Configuration is centralized in `config.py`. Immutable, validated settings are cached per process; secrets
+are represented by `SecretStr` to reduce accidental disclosure in representations. Fixed API policies are
+constants, not deployment settings. `time_utils.py` centralizes safe UTC conversion and calendar-day boundary
+handling; the diary uses half-open time intervals and timezone-aware timestamps.
 
 ## Getting Started
 
@@ -186,7 +204,7 @@ This creates the project's virtual environment and installs dependencies accordi
 
 ### 3. Configure environment variables
 
-Copy the example configuration to a local `.env` file:
+For a fresh setup, copy the example configuration to a local `.env` file (do not overwrite an existing one):
 
 ```bash
 cp .env.example .env
@@ -249,7 +267,7 @@ The Docker Compose configuration uses PostgreSQL 18 with a persistent Docker vol
 Create the database schema using Alembic:
 
 ```bash
-uv run --env-file .env alembic upgrade head
+uv run --locked --env-file .env alembic upgrade head
 ```
 
 This applies the available migrations to the database specified by `POSTGRES_DB`.
@@ -259,7 +277,7 @@ This applies the available migrations to the database specified by `POSTGRES_DB`
 Run the FastAPI application:
 
 ```bash
-uv run --env-file .env uvicorn macrotrack.main:app --reload
+uv run --locked --env-file .env uvicorn macrotrack.main:app --reload
 ```
 
 The API will be available at:
@@ -478,6 +496,11 @@ and coordinate logout with in-flight refresh requests, including across tabs. If
 using the old cookie, the successor token is not revoked by logout. Already-issued access tokens remain valid
 until expiry (up to the configured access token lifetime, 15 minutes by default). See [security review](docs/security-review.md) for deployment limitations.
 
+Login is limited by client IP to five attempts in a 60-second fixed window by default; excess requests
+receive `429` with `Retry-After`. Login returns `503` when Redis is unavailable instead of bypassing the limit.
+Registration and refresh do not currently have this rate limiter. Configure trusted reverse proxies correctly
+before relying on the IP-based limit in production.
+
 Absolute session expiry and refresh-token family reuse detection are not yet implemented.
 
 ## Food Diary API
@@ -685,14 +708,16 @@ With the example environment configuration from the setup section, create it usi
 docker compose exec db psql -U macrotrack -d macrotrack -c "CREATE DATABASE macrotrack_test;"
 ```
 
-If your local `POSTGRES_USER` is different, replace `macrotrack` after `-U` with the configured username.
+If your local configuration differs, replace the value after `-U` with `POSTGRES_USER` and the value
+after `-d` with your existing `POSTGRES_DB` (database name). Start PostgreSQL and Redis before running
+the integration tests.
 
 This database needs to be created only once for a given PostgreSQL data volume.
 
 ### 2. Apply Migrations to the Test Database
 
 ```bash
-POSTGRES_DB=macrotrack_test uv run --env-file .env alembic upgrade head
+POSTGRES_DB=macrotrack_test uv run --locked --env-file .env alembic upgrade head
 ```
 
 This applies the schema migrations to the test database instead of the main application database.
@@ -700,17 +725,17 @@ This applies the schema migrations to the test database instead of the main appl
 ### 3. Run Tests
 
 ```bash
-uv run --env-file .env pytest -v tests/
+uv run --locked --env-file .env pytest -v tests/
 ```
 
-The test suite covers:
+The test suite includes unit, schema, service, API, and integration tests. Authentication tests cover
+registration, credential validation, JWT claims and expiry, refresh-cookie rotation and revocation, CSRF,
+logout, concurrent token operations, and Redis rate limiting (including service failure). Configuration and
+database infrastructure tests cover validated settings and the session factories. Timestamp tests cover
+explicit offsets, UTC normalization, invalid boundaries, and daylight saving transitions.
 
-- Administrator authentication requirements and basic product read endpoints.
-- Nonexistent products and invalid or out-of-range product identifiers.
-- Password hashing and verification.
-- User registration service behavior, including duplicate and case-insensitive usernames.
-- Pydantic password-length boundaries (8–128 characters).
-- User registration HTTP responses (`201` and `409`) and checks that passwords are absent from responses.
+Ordinary API tests stub the login counter for isolation; dedicated Redis integration tests use database 15.
+Do not point tests at a shared Redis instance where database 15 contains valuable data.
 
 The test infrastructure in `tests/conftest.py` creates a single PostgreSQL engine per pytest session, targeting
 `macrotrack_test`, and disposes it at the end of the session. All session factories use the same SQLAlchemy
@@ -738,19 +763,17 @@ and API authorization. Progress tests cover decimal calculations, zero targets, 
 empty days, calendar boundaries, DST transitions, invalid dates and time zones, and end-to-end
 integration with the food diary and goal endpoints.
 
-### 4. Run Ruff and mypy
+### 4. Run static checks
 
 ```bash
-uv run ruff check .
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked mypy
 ```
 
-Ruff checks the code against the linting rules defined in `pyproject.toml`.
-
-```bash
-uv run mypy
-```
-
-mypy performs strict static type checking of `src/macrotrack`.
+Ruff checks lint rules and formatting defined in `pyproject.toml`; mypy performs strict static type
+checking of `src/macrotrack`. To fix formatting locally, run `uv run --locked ruff format .` and review
+its changes. The `--locked` flag rejects an outdated lockfile rather than silently updating it.
 
 ## Continuous Integration
 
@@ -762,22 +785,27 @@ Workflow configuration:
 .github/workflows/ci.yml
 ```
 
-The workflow runs when a Pull Request targets the `main` branch.
+The workflow runs on pull requests targeting `main` and on pushes to `main` (including merges).
+Concurrent runs for the same ref cancel older runs; different pull requests and `main` have independent
+concurrency groups. The job has a 15-minute timeout.
 
-### CI Pipeline
+### CI pipeline
 
-1. Check out the repository.
-2. Install uv.
-3. Install Python 3.14.
-4. Synchronize dependencies using `uv.lock`.
-5. Run Ruff and mypy.
-6. Create the test database in the isolated PostgreSQL 18 service (Redis 8 is also available).
-7. Apply Alembic migrations.
-8. Run pytest.
+1. Check out the repository with read-only contents permission and without persisting Git credentials.
+2. Install uv and Python 3.14.
+3. Synchronize dependencies with `uv sync --locked`.
+4. Run Ruff linting, Ruff formatting validation (`ruff format --diff .`), and strict mypy.
+5. Create `macrotrack_test` in the isolated PostgreSQL 18 service; Redis 8 is also started with a health check.
+6. Apply Alembic migrations to the test database from scratch.
+7. Run the full pytest suite against the migrated database and test Redis resources.
 
-The workflow uses temporary database credentials and an isolated test environment.
+All Python tool commands in CI use `uv run --locked`. The formatting step reports any required changes
+as a diff and fails without rewriting the repository. CI uses disposable test services and test-only
+credentials; it does not use production secrets or deploy the application.
 
-A failed linting or testing command causes the CI job to fail, making problems visible before merging a Pull Request.
+Any failed check, migration, or test fails the `test` job. Review the job logs and run the local checks
+above before merging. To enforce this policy on GitHub, configure a branch protection rule or ruleset
+for `main` that requires the CI `test` check; the workflow itself does not enforce merge protection.
 
 ## Development Workflow
 
@@ -787,7 +815,7 @@ A typical workflow is:
 
 1. Create a new branch from `main`.
 2. Implement the feature.
-3. Run local checks.
+3. Run local lint, format, type, and test checks using the locked environment.
 4. Commit and push changes.
 5. Open a Pull Request into `main`.
 6. Review the changes and CI results.
@@ -834,8 +862,12 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [ ] Product submission and administrator approval
 - [x] Product name search and pagination
 - [x] Transaction-based database test isolation
-- [ ] Expanded test coverage
-- [ ] Additional documentation
+- [x] Centralized, validated application configuration and `.env.example`
+- [x] Shared database session factory for application and test sessions
+- [x] Consistent timezone-aware timestamp validation and UTC normalization
+- [x] CI formatting gate, locked execution, timeout, and obsolete-run cancellation
+- [x] Document architecture, configuration, testing and CI
+- [ ] Further security hardening and test coverage as features evolve
 - [ ] Deployment
 
 ## Project Status
