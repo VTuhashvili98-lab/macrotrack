@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends, Response
+from fastapi import Depends, Path, Response
 from sqlalchemy.orm import Session
 
 from macrotrack.auth import (
@@ -11,8 +11,11 @@ from macrotrack.auth import (
     require_csrf_header,
     require_login_rate_limit,
 )
+from macrotrack.config import MAX_INT32
 from macrotrack.database import get_session
 from macrotrack.models.user import User
+
+PathId = Annotated[int, Path(ge=1, le=MAX_INT32)]
 
 # Dependencies whose return values are used by endpoints.
 CurrentUser = Annotated[User, Depends(get_current_user)]

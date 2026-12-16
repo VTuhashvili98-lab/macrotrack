@@ -1,14 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
-from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
+from macrotrack.dependencies import CurrentUser, DatabaseSession, PathId, no_store
 from macrotrack.schemas.product import ProductRead
 from macrotrack.services.favorites import add_favorite, remove_favorite
 from macrotrack.services.products import InvalidProductSearchError, list_products
-
-ProductId = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
 router = APIRouter(prefix="/favorites", tags=["Favorites"], dependencies=[no_store])
 
@@ -39,7 +37,7 @@ def list_favorites(
 
 @router.put("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
 def save_favorite(
-    product_id: ProductId, user: CurrentUser, session: DatabaseSession
+    product_id: PathId, user: CurrentUser, session: DatabaseSession
 ) -> None:
     if not add_favorite(session, user.id, product_id):
         raise HTTPException(
@@ -51,6 +49,6 @@ def save_favorite(
 
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_favorite(
-    product_id: ProductId, user: CurrentUser, session: DatabaseSession
+    product_id: PathId, user: CurrentUser, session: DatabaseSession
 ) -> None:
     remove_favorite(session, user.id, product_id)

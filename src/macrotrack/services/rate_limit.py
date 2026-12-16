@@ -1,3 +1,4 @@
+from macrotrack.config import MAX_INT32
 from macrotrack.redis_client import redis_client
 
 INCREMENT_COUNTER_SCRIPT = """
@@ -13,7 +14,7 @@ return attempts
 
 def increment_counter(key: str, window_seconds: int) -> int:
     """Increment a fixed-window counter without extending its lifetime."""
-    if not 1 <= window_seconds <= 2_147_483_647:
+    if not 1 <= window_seconds <= MAX_INT32:
         raise ValueError("window_seconds must be a positive 32-bit integer")
 
     attempts = redis_client.eval(

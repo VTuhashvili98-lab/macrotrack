@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from macrotrack.schemas.food_entry import MealType
+from macrotrack.schemas.identifiers import BodyId
 from macrotrack.schemas.time import CalendarDate
 
 
@@ -15,7 +16,7 @@ class CopyTarget(BaseModel):
 
 class CopyEntry(CopyTarget):
     scope: Literal["entry"]
-    entry_id: int = Field(strict=True, ge=1, le=2_147_483_647)
+    entry_id: BodyId
 
 
 class CopyMeal(CopyTarget):

@@ -18,7 +18,8 @@ REFRESH_COOKIE_HTTPONLY: Final = True
 REFRESH_COOKIE_SAMESITE: Final = "lax"
 DEFAULT_PAGE_SIZE: Final = 100
 MAX_PAGE_SIZE: Final = 100
-MAX_PAGE_OFFSET: Final = 2_147_483_647
+MAX_INT32: Final = 2_147_483_647
+MAX_PAGE_OFFSET: Final = MAX_INT32
 
 # Keep the integration test resources separate from the application's data.
 TEST_DATABASE_NAME: Final = "macrotrack_test"
@@ -67,8 +68,8 @@ class AuthSettings(_Settings):
     access_token_expire_minutes: int = Field(default=15, ge=1, le=525_600)
     refresh_token_expire_days: int = Field(default=30, ge=1, le=3650)
     refresh_cookie_secure: bool = True
-    login_rate_limit: int = Field(default=5, ge=1, le=2_147_483_647)
-    login_rate_window_seconds: int = Field(default=60, ge=1, le=2_147_483_647)
+    login_rate_limit: int = Field(default=5, ge=1, le=MAX_INT32)
+    login_rate_window_seconds: int = Field(default=60, ge=1, le=MAX_INT32)
 
     @field_validator("jwt_secret_key", "admin_api_key")
     @classmethod
