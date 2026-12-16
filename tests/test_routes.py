@@ -30,3 +30,18 @@ def test_api_route_contract() -> None:
     }
 
     assert actual == expected
+
+
+def test_patch_requires_changes() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from macrotrack.schemas.food_entry import FoodEntryUpdate
+    from macrotrack.schemas.product import ProductUpdate
+    from macrotrack.schemas.recipe import RecipeUpdate
+
+    for schema in (ProductUpdate, FoodEntryUpdate, RecipeUpdate):
+        with pytest.raises(ValidationError):
+            schema.model_validate({})
+        assert schema.model_json_schema()["minProperties"] == 1
+    assert ProductUpdate(brand=None).model_fields_set == {"brand"}

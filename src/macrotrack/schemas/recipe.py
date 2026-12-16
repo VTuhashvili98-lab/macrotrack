@@ -54,6 +54,7 @@ class RecipeCreate(RecipeInput):
 
 
 class RecipeUpdate(RecipeInput):
+    model_config = ConfigDict(json_schema_extra={"minProperties": 1})
     ingredients: Ingredients | SkipJsonSchema[None] = None
     name: Name | SkipJsonSchema[None] = None
     cooked_weight_grams: PortionGrams | SkipJsonSchema[None] = None

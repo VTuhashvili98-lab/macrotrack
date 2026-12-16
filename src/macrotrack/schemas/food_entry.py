@@ -55,7 +55,7 @@ class MealSummary(FoodEntrySummary):
 
 
 class FoodEntryUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"minProperties": 1})
 
     # Omitted fields have no OpenAPI default. Explicit nulls are rejected below.
     product_id: ProductId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
@@ -65,6 +65,8 @@ class FoodEntryUpdate(BaseModel):
 
     @model_validator(mode="after")
     def validate_null_values(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one field")
         for field_name in self.model_fields_set:
             if getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} cannot be null")
