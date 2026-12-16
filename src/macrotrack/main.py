@@ -8,6 +8,7 @@ from macrotrack.routers import (
     favorites,
     food_entries,
     health,
+    nutrition_analytics,
     nutrition_goals,
     products,
     users,
@@ -21,6 +22,7 @@ app = FastAPI()
 app.include_router(favorites.router)
 app.include_router(food_entries.router)
 app.include_router(health.router)
+app.include_router(nutrition_analytics.router)
 app.include_router(nutrition_goals.router)
 app.include_router(products.router)
 app.include_router(users.router)

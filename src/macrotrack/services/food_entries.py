@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Subquery, func, select
+from sqlalchemy import ColumnElement, Subquery, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -149,24 +149,22 @@ def list_food_entries(
     )
 
 
+def nutrition_totals_columns() -> tuple[ColumnElement[Decimal], ...]:
+    portion = FoodEntry.grams / 100
+    zero = Decimal("0")
+    return (
+        func.coalesce(func.sum(Product.calories * portion), zero).label("calories"),
+        func.coalesce(func.sum(Product.protein * portion), zero).label("protein"),
+        func.coalesce(func.sum(Product.fat * portion), zero).label("fat"),
+        func.coalesce(func.sum(Product.carbs * portion), zero).label("carbs"),
+    )
+
+
 def food_entry_totals(user_id: int, start: datetime, end: datetime) -> Subquery:
     """Build a single aggregate row for a user's half-open time interval."""
     start, end = _normalize_period(start, end)
-    portion = FoodEntry.grams / 100
-
     statement = (
-        select(
-            func.coalesce(func.sum(Product.calories * portion), Decimal("0")).label(
-                "calories"
-            ),
-            func.coalesce(func.sum(Product.protein * portion), Decimal("0")).label(
-                "protein"
-            ),
-            func.coalesce(func.sum(Product.fat * portion), Decimal("0")).label("fat"),
-            func.coalesce(func.sum(Product.carbs * portion), Decimal("0")).label(
-                "carbs"
-            ),
-        )
+        select(*nutrition_totals_columns())
         .select_from(FoodEntry)
         .join(Product, FoodEntry.product_id == Product.id)
         .where(
