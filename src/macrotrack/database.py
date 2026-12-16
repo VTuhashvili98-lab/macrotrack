@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 
-from sqlalchemy import URL, create_engine
+from sqlalchemy import URL, Connection, Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from macrotrack.config import get_database_settings
@@ -18,10 +18,12 @@ database_url = URL.create(
 
 engine = create_engine(database_url)
 
-SessionFactory = sessionmaker(
-    bind=engine,
-    expire_on_commit=False,
-)
+
+def create_session_factory(bind: Engine | Connection) -> sessionmaker[Session]:
+    return sessionmaker(bind=bind, expire_on_commit=False)
+
+
+SessionFactory = create_session_factory(engine)
 
 
 def get_session() -> Iterator[Session]:

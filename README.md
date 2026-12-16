@@ -705,10 +705,21 @@ The test suite covers:
 - Pydantic password-length boundaries (8–128 characters).
 - User registration HTTP responses (`201` and `409`) and checks that passwords are absent from responses.
 
-The test configuration overrides FastAPI's database dependency to use `macrotrack_test`. Each test uses a
-transaction-scoped database connection and SQLAlchemy sessions with `join_transaction_mode="create_savepoint"`.
-The outer transaction is rolled back after each test, isolating the test's database changes even when application
-code calls `session.commit()`.
+The test infrastructure in `tests/conftest.py` creates a single PostgreSQL engine per pytest session, targeting
+`macrotrack_test`, and disposes it at the end of the session. All session factories use the same SQLAlchemy
+configuration as the application, including `expire_on_commit=False`.
+
+- Ordinary API and service tests use `db_session_factory`, bound to a function-scoped connection and outer
+  transaction, with `join_transaction_mode="create_savepoint"`. The `db_session` fixture and the FastAPI
+  dependency override both create sessions from this factory. The outer transaction is rolled back after
+  the test, even when application code calls `session.commit()`.
+- Concurrency tests use `independent_session_factory`, bound directly to the test engine. Each call creates
+  a separate session with its own transaction. These tests perform real commits and explicitly delete
+  their committed test data during fixture teardown.
+
+Both modes share the engine, not a Session instance. Ordinary tests must not run concurrent requests on
+their shared connection; use independent sessions for concurrency tests. After changes made in a different
+session, use an explicit refresh or a fresh session when inspecting already loaded ORM objects.
 
 Diary tests also cover owner isolation, invalid portions and periods, product replacement, moving entries
 between days, decimal aggregation, empty summaries, DST transitions, pagination, and concurrent partial updates
