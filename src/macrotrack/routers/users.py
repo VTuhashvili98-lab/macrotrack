@@ -1,11 +1,11 @@
 from fastapi import APIRouter, HTTPException, status
 
-from macrotrack.dependencies import CurrentUser, DatabaseSession
+from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
 from macrotrack.models.user import User
 from macrotrack.schemas.user import UserCreate, UserRead
 from macrotrack.services.users import UsernameAlreadyExistsError, register_user
 
-router = APIRouter(prefix="/users", tags=["Users"])
+router = APIRouter(prefix="/users", tags=["Users"], dependencies=[no_store])
 
 
 @router.post(

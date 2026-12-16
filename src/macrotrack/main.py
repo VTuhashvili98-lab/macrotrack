@@ -1,6 +1,8 @@
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request, Response, status
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from macrotrack.config import get_auth_settings
 from macrotrack.routers import (
@@ -58,3 +60,10 @@ async def handle_invalid_period(
         content={"detail": str(exc)},
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def handle_http_error(request: Request, exc: StarletteHTTPException) -> Response:
+    response = await http_exception_handler(request, exc)
+    response.headers["Cache-Control"] = "no-store"
+    return response
