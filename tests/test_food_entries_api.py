@@ -569,11 +569,14 @@ def test_meal_database_default_and_constraint(
 ) -> None:
     owner, _, product_id = diary_api_data
     entry_id = _create_entry(client, owner, product_id)
-    # Simulate a writer using the schema before meal categories were added.
+    # Omitting the category still uses the database default.
+    columns = (
+        "user_id, product_id, grams, eaten_at, product_name, calories_per_100g, "
+        "protein_per_100g, fat_per_100g, carbs_per_100g"
+    )
     meal = db_session.scalar(
         text(
-            "INSERT INTO food_entries (user_id, product_id, grams, eaten_at) "
-            "SELECT user_id, product_id, grams, eaten_at FROM food_entries "
+            f"INSERT INTO food_entries ({columns}) SELECT {columns} FROM food_entries "
             "WHERE id = :id RETURNING meal_type"
         ),
         {"id": entry_id},
@@ -802,3 +805,101 @@ def test_analytics_rejects_invalid_period(
     response = client.get("/nutrition-analytics", headers=owner, params=params)
     assert response.status_code == 422
     assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("scope", ["entry", "meal", "day"])
+def test_catalog_edits_preserve_diary_and_copies(
+    client: TestClient, diary_api_data, scope: str
+) -> None:
+    owner, _, product_id = diary_api_data
+    entry_id = _create_entry(client, owner, product_id)
+    url = f"/food-entries/{entry_id}"
+    original = client.get(url, headers=owner).json()
+    admin = {
+        "Authorization": "Bearer "
+        + get_auth_settings().admin_api_key.get_secret_value()
+    }
+    changed = {
+        "name": "Revised product",
+        "calories": 200,
+        "protein": 20,
+        "fat": 10,
+        "carbs": 30,
+    }
+    assert (
+        client.patch(f"/products/{product_id}", headers=admin, json=changed).status_code
+        == 200
+    )
+    assert client.get(url, headers=owner).json() == original
+
+    patch = {
+        "grams": 100,
+        "product_id": product_id,
+        "meal_type": "lunch",
+        "eaten_at": START,
+    }
+    updated = client.patch(url, headers=owner, json=patch).json()
+    assert updated["product_name"] == original["product_name"]
+    request = COPY_DAY
+    if scope == "entry":
+        request = {**COPY_TARGET, "scope": "entry", "entry_id": entry_id}
+    elif scope == "meal":
+        request = {**COPY_DAY, "scope": "meal", "meal_type": "lunch"}
+    assert client.post(COPY_URL, headers=owner, json=request).status_code == 201
+    (copy,) = client.get("/food-entries", headers=owner, params=DESTINATION).json()
+    assert copy["product_name"] == original["product_name"]
+    period = {"start": START, "end": END}
+    (meal,) = client.get(
+        "/food-entries/summary/by-meal", headers=owner, params=period
+    ).json()
+    totals = client.get(
+        "/nutrition-analytics",
+        headers=owner,
+        params={
+            "start": "2026-12-14",
+            "end": "2026-12-16",
+            "timezone_name": "Europe/Moscow",
+        },
+    ).json()["totals"]
+    for name, value in {"calories": 110, "protein": 4, "fat": 1, "carbs": 21}.items():
+        assert (
+            Decimal(updated[name])
+            == Decimal(copy[name])
+            == Decimal(meal[name])
+            == value
+        )
+        assert Decimal(totals[name]) == 2 * value
+    fresh = client.post(
+        "/food-entries", headers=owner, json=_payload(product_id)
+    ).json()
+    assert fresh["product_name"] == changed["name"]
+    assert Decimal(fresh["calories"]) == 500
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "product_name",
+        "calories_per_100g",
+        "protein_per_100g",
+        "fat_per_100g",
+        "carbs_per_100g",
+    ],
+)
+def test_snapshot_fields_are_server_owned(
+    client: TestClient, diary_api_data, field: str
+) -> None:
+    owner, _, product_id = diary_api_data
+    entry_id = _create_entry(client, owner, product_id)
+    assert (
+        client.post(
+            "/food-entries", headers=owner, json={**_payload(product_id), field: "1"}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            f"/food-entries/{entry_id}", headers=owner, json={field: "1"}
+        ).status_code
+        == 422
+    )

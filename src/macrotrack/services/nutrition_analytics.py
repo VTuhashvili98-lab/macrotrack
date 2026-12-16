@@ -6,7 +6,6 @@ from sqlalchemy import Date, DateTime, and_, column, select, values
 from sqlalchemy.orm import Session
 
 from macrotrack.models.food_entry import FoodEntry
-from macrotrack.models.product import Product
 from macrotrack.schemas.food_entry import FoodEntrySummary
 from macrotrack.schemas.nutrition_analytics import DailyNutrition, NutritionAnalytics
 from macrotrack.services.food_entries import (
@@ -54,7 +53,6 @@ def get_nutrition_analytics(
                 FoodEntry.eaten_at < calendar.c.ends_at,
             ),
         )
-        .outerjoin(Product, Product.id == FoodEntry.product_id)
         .group_by(calendar.c.day)
         .order_by(calendar.c.day)
     )

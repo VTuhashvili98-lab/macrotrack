@@ -32,7 +32,15 @@ def _prepare_copies(
     zone = ZoneInfo(data.timezone_name)
     calendar_day_bounds(data.target_day, zone)
     statement = select(
-        FoodEntry.product_id, FoodEntry.grams, FoodEntry.meal_type, FoodEntry.eaten_at
+        FoodEntry.product_id,
+        FoodEntry.grams,
+        FoodEntry.meal_type,
+        FoodEntry.eaten_at,
+        FoodEntry.product_name,
+        FoodEntry.calories_per_100g,
+        FoodEntry.protein_per_100g,
+        FoodEntry.fat_per_100g,
+        FoodEntry.carbs_per_100g,
     ).where(FoodEntry.user_id == user_id)
     if isinstance(data, CopyEntry):
         statement = statement.where(FoodEntry.id == data.entry_id)
@@ -47,20 +55,22 @@ def _prepare_copies(
             statement = statement.where(FoodEntry.meal_type == data.meal_type)
 
     # Keep source references valid until the new rows have been inserted.
-    rows = session.execute(
-        statement.order_by(FoodEntry.id)
-        .limit(MAX_COPY_ENTRIES + 1)
-        .with_for_update(read=True)
-    ).all()
+    rows = (
+        session.execute(
+            statement.order_by(FoodEntry.id)
+            .limit(MAX_COPY_ENTRIES + 1)
+            .with_for_update(read=True)
+        )
+        .mappings()
+        .all()
+    )
     if len(rows) > MAX_COPY_ENTRIES:
         raise InvalidPeriodError(f"Cannot copy more than {MAX_COPY_ENTRIES} entries")
     return [
         {
             "user_id": user_id,
-            "product_id": row.product_id,
-            "grams": row.grams,
-            "meal_type": row.meal_type,
-            "eaten_at": _move_time(row.eaten_at, data.target_day, zone),
+            **row,
+            "eaten_at": _move_time(row["eaten_at"], data.target_day, zone),
         }
         for row in rows
     ]

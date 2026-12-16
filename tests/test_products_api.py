@@ -6,9 +6,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from macrotrack.config import get_auth_settings
-from macrotrack.models.food_entry import FoodEntry
 from macrotrack.models.product import Product
 from macrotrack.models.user import User
+from macrotrack.schemas.food_entry import FoodEntryCreate
+from macrotrack.services.food_entries import create_food_entry
 
 DATA = {"name": "Milk", "calories": "60", "protein": "3", "fat": "3", "carbs": "5"}
 
@@ -134,13 +135,14 @@ def test_referenced_product(
     user = User(username="product_test_user", password_hash="unused")
     db_session.add(user)
     db_session.flush()
-    db_session.add(
-        FoodEntry(
-            user_id=user.id,
+    create_food_entry(
+        db_session,
+        user.id,
+        FoodEntryCreate(
             product_id=product_id,
             grams=Decimal("100"),
             eaten_at=datetime.now(timezone.utc),
-        )
+        ),
     )
     db_session.commit()
     url = f"/products/{product_id}"

@@ -66,7 +66,7 @@ def test_create_and_read_calculated_nutrients(
     assert get_food_entry(db_session, user_id, entry.id) == entry
 
 
-def test_reads_use_current_product_values(
+def test_reads_keep_original_product_values(
     db_session: Session, diary_data: tuple[int, int, int]
 ) -> None:
     user_id, _, product_id = diary_data
@@ -78,7 +78,10 @@ def test_reads_use_current_product_values(
 
     current = get_food_entry(db_session, user_id, entry.id)
     assert current is not None
-    assert current.calories == Decimal("325")
+    assert current == entry
+    assert create_food_entry(
+        db_session, user_id, _data(product_id)
+    ).calories == Decimal("325")
 
 
 def test_list_filters_owner_and_half_open_period(
@@ -179,7 +182,7 @@ def test_list_rejects_invalid_period(
         list_food_entries(db_session, user_id, START.replace(tzinfo=None), END)
 
 
-def test_summary_sums_current_nutrients_and_filters_period_and_owner(
+def test_summary_sums_saved_nutrients_and_filters_period_and_owner(
     db_session: Session, diary_data: tuple[int, int, int]
 ) -> None:
     user_id, other_id, product_id = diary_data
@@ -222,7 +225,7 @@ def test_summary_sums_current_nutrients_and_filters_period_and_owner(
     product.calories = Decimal("130")
     db_session.commit()
     assert summarize_food_entries(db_session, user_id, START, END).calories == Decimal(
-        "340.23373"
+        "290.23373"
     )
 
 

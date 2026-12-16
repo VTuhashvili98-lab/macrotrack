@@ -47,17 +47,16 @@ def _read_entries(
         select(
             FoodEntry.id,
             FoodEntry.product_id,
-            Product.name.label("product_name"),
+            FoodEntry.product_name,
             FoodEntry.grams,
             FoodEntry.meal_type,
             FoodEntry.eaten_at,
             FoodEntry.created_at,
-            (Product.calories * portion).label("calories"),
-            (Product.protein * portion).label("protein"),
-            (Product.fat * portion).label("fat"),
-            (Product.carbs * portion).label("carbs"),
+            (FoodEntry.calories_per_100g * portion).label("calories"),
+            (FoodEntry.protein_per_100g * portion).label("protein"),
+            (FoodEntry.fat_per_100g * portion).label("fat"),
+            (FoodEntry.carbs_per_100g * portion).label("carbs"),
         )
-        .join(Product, FoodEntry.product_id == Product.id)
         .where(FoodEntry.user_id == user_id)
         .order_by(FoodEntry.eaten_at.desc(), FoodEntry.id.desc())
     )
@@ -82,17 +81,9 @@ def summarize_meals(
     session: Session, user_id: int, start: datetime, end: datetime
 ) -> list[MealSummary]:
     start, end = _normalize_period(start, end)
-    portion = FoodEntry.grams / 100
     statement = (
-        select(
-            FoodEntry.meal_type,
-            func.sum(Product.calories * portion).label("calories"),
-            func.sum(Product.protein * portion).label("protein"),
-            func.sum(Product.fat * portion).label("fat"),
-            func.sum(Product.carbs * portion).label("carbs"),
-        )
+        select(FoodEntry.meal_type, *nutrition_totals_columns())
         .select_from(FoodEntry)
-        .join(Product, FoodEntry.product_id == Product.id)
         .where(
             FoodEntry.user_id == user_id,
             FoodEntry.eaten_at >= start,
@@ -156,10 +147,16 @@ def nutrition_totals_columns() -> tuple[ColumnElement[Decimal], ...]:
     portion = FoodEntry.grams / 100
     zero = Decimal("0")
     return (
-        func.coalesce(func.sum(Product.calories * portion), zero).label("calories"),
-        func.coalesce(func.sum(Product.protein * portion), zero).label("protein"),
-        func.coalesce(func.sum(Product.fat * portion), zero).label("fat"),
-        func.coalesce(func.sum(Product.carbs * portion), zero).label("carbs"),
+        func.coalesce(func.sum(FoodEntry.calories_per_100g * portion), zero).label(
+            "calories"
+        ),
+        func.coalesce(func.sum(FoodEntry.protein_per_100g * portion), zero).label(
+            "protein"
+        ),
+        func.coalesce(func.sum(FoodEntry.fat_per_100g * portion), zero).label("fat"),
+        func.coalesce(func.sum(FoodEntry.carbs_per_100g * portion), zero).label(
+            "carbs"
+        ),
     )
 
 
@@ -169,7 +166,6 @@ def food_entry_totals(user_id: int, start: datetime, end: datetime) -> Subquery:
     statement = (
         select(*nutrition_totals_columns())
         .select_from(FoodEntry)
-        .join(Product, FoodEntry.product_id == Product.id)
         .where(
             FoodEntry.user_id == user_id,
             FoodEntry.eaten_at >= start,
@@ -223,17 +219,32 @@ def _read_saved_entry(session: Session, entry: FoodEntry) -> FoodEntryRead:
     return result
 
 
+def _snapshot_product(session: Session, entry: FoodEntry, product_id: int) -> None:
+    # Read one current version even if the session has a cached Product.
+    product = session.get(
+        Product, product_id, populate_existing=True, with_for_update={"read": True}
+    )
+    if product is None:
+        raise ProductNotFoundError("Product not found")
+    entry.product_id = product.id
+    entry.product_name = product.name
+    entry.calories_per_100g = product.calories
+    entry.protein_per_100g = product.protein
+    entry.fat_per_100g = product.fat
+    entry.carbs_per_100g = product.carbs
+
+
 def create_food_entry(
     session: Session, user_id: int, data: FoodEntryCreate
 ) -> FoodEntryRead:
     with _entry_transaction(session):
         entry = FoodEntry(
             user_id=user_id,
-            product_id=data.product_id,
             grams=data.grams,
             meal_type=data.meal_type,
             eaten_at=data.eaten_at,
         )
+        _snapshot_product(session, entry, data.product_id)
         session.add(entry)
         return _read_saved_entry(session, entry)
 
@@ -246,8 +257,8 @@ def update_food_entry(
         if entry is None:
             return None
 
-        if data.product_id is not None:
-            entry.product_id = data.product_id
+        if data.product_id is not None and data.product_id != entry.product_id:
+            _snapshot_product(session, entry, data.product_id)
         if data.meal_type is not None:
             entry.meal_type = data.meal_type
         if data.grams is not None:

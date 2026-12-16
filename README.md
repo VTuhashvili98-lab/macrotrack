@@ -72,7 +72,7 @@ databases, database migrations, automated testing, and continuous integration.
 - Categorize entries by meal, filter the diary and calculate totals by meal type.
 - Record a product, portion weight in grams, and timezone-aware consumption time.
 - Restrict all diary operations to the authenticated user's own entries.
-- Calculate calories, protein, fat, and carbohydrates from current product values using SQL joins.
+- Calculate calories, protein, fat, and carbohydrates from the product snapshot stored with each diary entry.
 - Aggregate nutritional totals for a selected time period in PostgreSQL.
 - Paginate diary entries with bounded `limit` and `offset` parameters.
 - Prevent deletion of products referenced by food entries.
@@ -639,7 +639,7 @@ Copy a full day, including uncategorized entries:
 ```
 
 The API returns `201` with a count such as `{"copied_count": 3}`. Copies have new IDs and creation
-timestamps. Product references, grams, categories and local clock times are preserved. Both dates use
+timestamps. Product references, saved names and nutrient values, grams, categories and local clock times are preserved. Both dates use
 the supplied IANA zone. Source days run from local midnight to the next day (exclusive). Repeated
 target times use the first occurrence. If a time does not exist, the entire request fails with 422.
 
@@ -706,13 +706,25 @@ Example response:
 ```
 
 The summary covers the entire requested period, independently of list pagination. SQLAlchemy builds a
-PostgreSQL query using `JOIN`, `SUM`, and `COALESCE`. Empty periods return zero for all four totals. Decimal
+PostgreSQL query using `SUM` and `COALESCE`. Empty periods return zero for all four totals. Decimal
 values are serialized as strings; clients should not assume a fixed number of decimal places.
 
-For each entry, nutrients are calculated as `product nutrient per 100 g * grams / 100`. The diary stores
-the product reference and portion weight rather than nutritional snapshots. **Editing a product changes
-historical diary calculations.** This is an intentional MVP trade-off. Products referenced by diary entries
-cannot be deleted; attempting to do so returns `409 Conflict`.
+### Diary history
+
+When you add an entry, the server saves the product name and all four nutritional values per
+100 g from the catalog at write time, even for a backdated entry. The portion calculation is
+`saved nutrient per 100 g * grams / 100`. Catalog edits affect new entries and live recipes.
+They leave existing entries, summaries, progress and analytics unchanged.
+
+Changing grams, time or category keeps the snapshot. Resubmitting the same product ID also
+keeps it. Choosing a different ID replaces all five fields together. Copies preserve the
+original snapshot. The API rejects client-supplied snapshot fields. The product reference
+remains required, so deleting a referenced product returns `409 Conflict`.
+
+Revision `d4fc682b9a10` fills existing entries from the catalog at migration time. Older
+product versions cannot be recovered. Stop old writers before upgrading, since the new
+columns are required. The migration rewrites and locks the diary table. Downgrading drops
+the snapshots and loses historical values, so back up the database before rollback.
 
 ### Errors
 
@@ -739,7 +751,7 @@ chronological order with `day`, `calories`, `protein`, `fat` and `carbs`.
 `totals` and `averages` contain the same four nutrients as decimal strings.
 Empty days count as zero. For example, 2100 kcal over three days with one
 empty day gives 700 kcal per day. Each day counts once even across DST changes.
-Only the authenticated user's entries are included, using current product values.
+Only the authenticated user's entries are included, using each diary entry’s saved nutrients.
 
 ## Nutrition Goals and Progress API
 
@@ -835,7 +847,7 @@ An empty period returns zero consumption. Decimal values are serialized as strin
 guaranteed fixed scale or explicit percentage rounding.
 
 One SQL statement reads the current goal and totals for the authenticated user. Historical periods
-use the current goal and current product nutritional values. Goal history is not implemented yet.
+use the current goal and the saved nutritional values for each entry. Goal history is not implemented yet.
 
 ### Errors
 
@@ -1003,6 +1015,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 
 - [x] Meal categories and grouped nutrient totals
 - [x] Atomic entry, meal and day copying
+- [x] Historical product names and nutrition snapshots in diary entries
 - [x] Food entries with quantities in grams
 - [x] Daily calorie and macronutrient totals
 - [x] Paginated diary history
