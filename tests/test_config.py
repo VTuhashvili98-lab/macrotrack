@@ -36,7 +36,7 @@ def write_env(path: Path) -> None:
         "POSTGRES_PASSWORD=local_password\n"
         "POSTGRES_DB=local_db\n"
         "JWT_SECRET_KEY=local_test_jwt_secret_not_for_production\n"
-        "ADMIN_API_KEY=local_test_admin_key\n"
+        "ADMIN_API_KEY=local_test_admin_key_not_for_production\n"
         "UNRELATED_SETTING=ignored\n",
         encoding="utf-8",
     )
@@ -61,7 +61,7 @@ def test_load_defaults_from_dotenv(isolated_env: Path) -> None:
     assert auth.login_rate_limit == 5
     assert auth.login_rate_window_seconds == 60
     assert "local_password" not in repr(database)
-    assert "local_test_admin_key" not in repr(auth)
+    assert "local_test_admin_key_not_for_production" not in repr(auth)
     assert "local_test_jwt_secret" not in repr(auth)
 
 
@@ -98,6 +98,9 @@ def test_environment_overrides_dotenv(
         (RedisSettings, "REDIS_CONNECT_TIMEOUT", "0"),
         (RedisSettings, "REDIS_SOCKET_TIMEOUT", "nan"),
         (AuthSettings, "JWT_SECRET_KEY", ""),
+        (AuthSettings, "JWT_SECRET_KEY", "a" * 31),
+        (AuthSettings, "ADMIN_API_KEY", "b" * 31),
+        (AuthSettings, "ADMIN_API_KEY", "replace_with_a_long_random_secret"),
         (AuthSettings, "ADMIN_API_KEY", " "),
         (AuthSettings, "ACCESS_TOKEN_EXPIRE_MINUTES", "0"),
         (AuthSettings, "REFRESH_TOKEN_EXPIRE_DAYS", "-1"),
@@ -172,14 +175,16 @@ def test_configured_admin_key(
     isolated_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_env(isolated_env)
-    monkeypatch.setenv("ADMIN_API_KEY", "different-admin-key")
+    monkeypatch.setenv("ADMIN_API_KEY", "different-admin-key-not-for-production")
     require_admin(
-        HTTPAuthorizationCredentials(scheme="Bearer", credentials="different-admin-key")
+        HTTPAuthorizationCredentials(
+            scheme="Bearer", credentials="different-admin-key-not-for-production"
+        )
     )
     with pytest.raises(HTTPException) as error:
         require_admin(
             HTTPAuthorizationCredentials(
-                scheme="Bearer", credentials="local_test_admin_key"
+                scheme="Bearer", credentials="local_test_admin_key_not_for_production"
             )
         )
     assert error.value.status_code == 401
@@ -203,3 +208,13 @@ def test_configured_login_rate_limit(
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "17"
     assert counter.call_args.args[1] == 17
+
+
+def test_independent_keys(isolated_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
+    monkeypatch.setenv("ADMIN_API_KEY", "a" * 32)
+    with pytest.raises(ValidationError, match="must differ") as error:
+        get_auth_settings()
+    assert "a" * 32 not in str(error.value)
+    monkeypatch.setenv("ADMIN_API_KEY", "b" * 32)
+    assert get_auth_settings().admin_api_key.get_secret_value() == "b" * 32

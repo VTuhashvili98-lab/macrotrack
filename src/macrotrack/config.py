@@ -1,7 +1,13 @@
 from functools import lru_cache
-from typing import Annotated, Final
+from typing import Annotated, Final, Self
 
-from pydantic import Field, SecretStr, StringConstraints, field_validator
+from pydantic import (
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Fixed API and security policies, not deployment options.
@@ -67,9 +73,19 @@ class AuthSettings(_Settings):
     @field_validator("jwt_secret_key", "admin_api_key")
     @classmethod
     def validate_secret(cls, value: SecretStr) -> SecretStr:
-        if not value.get_secret_value().strip():
-            raise ValueError("Authentication secret must not be blank")
+        secret = value.get_secret_value()
+        if len(secret.strip().encode()) < 32 or secret in {
+            "replace_with_a_random_secret_of_at_least_32_bytes",
+            "replace_with_a_long_random_secret",
+        }:
+            raise ValueError("Generate an independent secret of at least 32 bytes")
         return value
+
+    @model_validator(mode="after")
+    def independent_keys(self) -> Self:
+        if self.jwt_secret_key == self.admin_api_key:
+            raise ValueError("JWT_SECRET_KEY and ADMIN_API_KEY must differ")
+        return self
 
     @field_validator("refresh_cookie_secure", mode="before")
     @classmethod
