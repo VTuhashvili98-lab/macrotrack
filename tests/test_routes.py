@@ -3,6 +3,8 @@ from macrotrack.main import app
 
 def test_api_route_contract() -> None:
     expected = {
+        "/favorites": {"get"},
+        "/favorites/{product_id}": {"put", "delete"},
         "/health": {"get"},
         "/products": {"get", "post"},
         "/products/{product_id}": {"get", "patch", "delete"},

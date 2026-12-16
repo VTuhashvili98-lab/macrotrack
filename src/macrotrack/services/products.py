@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
+from macrotrack.models.favorite_product import FavoriteProduct
 from macrotrack.models.product import Product
 from macrotrack.schemas.product import (
     ProductCreate,
@@ -53,11 +54,16 @@ def list_products(
     limit: int = DEFAULT_PAGE_SIZE,
     offset: int = 0,
     search: str | None = None,
+    favorite_user_id: int | None = None,
 ) -> list[ProductRead]:
     if not 1 <= limit <= MAX_PAGE_SIZE or not 0 <= offset <= MAX_PAGE_OFFSET:
         raise ValueError("Invalid product pagination")
 
     statement = select(Product)
+    if favorite_user_id is not None:
+        statement = statement.join(
+            FavoriteProduct, FavoriteProduct.product_id == Product.id
+        ).where(FavoriteProduct.user_id == favorite_user_id)
     if search is not None:
         try:
             normalized = normalize_product_text(search)

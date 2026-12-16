@@ -44,6 +44,7 @@ databases, database migrations, automated testing, and continuous integration.
 - Retrieve an individual product by ID.
 - Partially update an existing product.
 - Delete products.
+- Save products in a personal favorites list with search and pagination.
 - Store nutritional values per 100 grams.
 - Support an optional product brand.
 - Normalize product names and enforce case-insensitive uniqueness in PostgreSQL.
@@ -131,6 +132,7 @@ macrotrack/
 │   ├── services/         # Business logic and SQL queries
 │   ├── routers/
 │   │   ├── auth.py
+│   │   ├── favorites.py
 │   │   ├── food_entries.py
 │   │   ├── health.py
 │   │   ├── nutrition_goals.py
@@ -406,6 +408,22 @@ Downgrading restores the old uniqueness constraint but does not restore original
 
 The example represents possible response data. Actual results depend on the contents of the database.
 
+### Favorite products
+
+Use a user access token (`Authorization: Bearer ACCESS_TOKEN`). The authenticated user owns each
+favorite. No request body or user ID is required.
+
+| Method | Endpoint | Result |
+|---|---|---|
+| GET | `/favorites?search=milk&limit=20&offset=0` | 200 with current product details, or `[]` |
+| PUT | `/favorites/{product_id}` | 204 even if already saved, 404 if the product does not exist |
+| DELETE | `/favorites/{product_id}` | 204 even if already absent |
+
+Search, sorting and pagination follow the catalog rules. Removing a favorite leaves the catalog
+and diary unchanged. Deleting a user or an eligible product removes its favorite links automatically.
+The diary still prevents deletion of referenced products. Apply Alembic revision `a9c47b85e213`
+before starting this version. Downgrading drops all favorite links.
+
 ### User Registration
 
 | Method | Endpoint | Description | Access |
@@ -464,7 +482,7 @@ The API key is read from the `ADMIN_API_KEY` environment variable.
 
 Requests without valid administrator credentials receive HTTP `401 Unauthorized`.
 
-Only product catalog reads and the health check are public GET endpoints. The user profile and all food diary
+Only product catalog reads and the health check are public GET endpoints. Favorites, the user profile and all food diary
 endpoints, including nutrition goals and progress, require a valid user access token.
 
 This is a separate administrator authentication mechanism for the current MVP.
@@ -882,6 +900,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] Password hashing and registration validation
 - [x] User login and token-based authentication
 - [x] Authenticated user profile endpoint
+- [x] Personal favorite products
 - [x] User-specific nutrition authorization
 - [x] Personal calorie and macronutrient goals
 
