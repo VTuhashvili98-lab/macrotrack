@@ -11,6 +11,7 @@ from macrotrack.routers import (
     nutrition_analytics,
     nutrition_goals,
     products,
+    recipes,
     users,
 )
 from macrotrack.services.food_entries import InvalidPeriodError
@@ -25,6 +26,7 @@ app.include_router(health.router)
 app.include_router(nutrition_analytics.router)
 app.include_router(nutrition_goals.router)
 app.include_router(products.router)
+app.include_router(recipes.router)
 app.include_router(users.router)
 app.include_router(auth.router)
 

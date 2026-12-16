@@ -40,6 +40,8 @@ def _transaction(session: Session) -> Iterator[None]:
         )
         if constraint_name == "uq_products_name_lower":
             raise ProductNameConflictError("Product name already exists") from exc
+        if constraint_name == "fk_recipe_product":
+            raise ProductInUseError("Product is used in recipes") from exc
         if constraint_name == "food_entries_product_id_fkey":
             raise ProductInUseError("Product is used in food entries") from exc
         raise
