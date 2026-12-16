@@ -60,6 +60,10 @@ def test_load_defaults_from_dotenv(isolated_env: Path) -> None:
     assert auth.refresh_cookie_secure is True
     assert auth.login_rate_limit == 5
     assert auth.login_rate_window_seconds == 60
+    assert auth.registration_rate_limit == 5
+    assert auth.registration_rate_window_seconds == 60
+    assert auth.refresh_rate_limit == 30
+    assert auth.refresh_rate_window_seconds == 60
     assert "local_password" not in repr(database)
     assert "local_test_admin_key_not_for_production" not in repr(auth)
     assert "local_test_jwt_secret" not in repr(auth)
@@ -108,6 +112,10 @@ def test_environment_overrides_dotenv(
         (AuthSettings, "REFRESH_COOKIE_SECURE", "typo"),
         (AuthSettings, "LOGIN_RATE_LIMIT", "0"),
         (AuthSettings, "LOGIN_RATE_WINDOW_SECONDS", "2147483648"),
+        (AuthSettings, "REGISTRATION_RATE_LIMIT", "0"),
+        (AuthSettings, "REGISTRATION_RATE_WINDOW_SECONDS", "2147483648"),
+        (AuthSettings, "REFRESH_RATE_LIMIT", "-1"),
+        (AuthSettings, "REFRESH_RATE_WINDOW_SECONDS", "0"),
     ],
 )
 def test_invalid_configuration(

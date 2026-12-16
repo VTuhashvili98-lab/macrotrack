@@ -1,6 +1,6 @@
 import re
 from secrets import compare_digest
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -77,34 +77,72 @@ def require_csrf_header(
         )
 
 
-def require_login_rate_limit(request: Request) -> None:
+def _require_ip_rate_limit(
+    request: Request,
+    *,
+    action: Literal["login", "registration", "refresh"],
+    limit: int,
+    window_seconds: int,
+) -> None:
+    unavailable = f"{action.capitalize()} temporarily unavailable"
     if request.client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Login temporarily unavailable",
+            detail=unavailable,
+            headers={"Cache-Control": "no-store"},
         )
 
-    settings = get_auth_settings()
-    key = f"rate_limit:login:ip:{request.client.host}"
-
+    # Never trust client-supplied forwarding headers here. Trusted proxy
+    # configuration is responsible for setting the ASGI client address.
+    key = f"rate_limit:{action}:ip:{request.client.host}"
     try:
-        attempts = increment_counter(key, settings.login_rate_window_seconds)
+        attempts = increment_counter(key, window_seconds)
     except RedisError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Login temporarily unavailable",
+            detail=unavailable,
             headers={"Cache-Control": "no-store"},
         ) from exc
 
-    if attempts > settings.login_rate_limit:
+    if attempts > limit:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many login requests",
+            detail=f"Too many {action} requests",
             headers={
-                "Retry-After": str(settings.login_rate_window_seconds),
+                "Retry-After": str(window_seconds),
                 "Cache-Control": "no-store",
             },
         )
+
+
+def require_login_rate_limit(request: Request) -> None:
+    settings = get_auth_settings()
+    _require_ip_rate_limit(
+        request,
+        action="login",
+        limit=settings.login_rate_limit,
+        window_seconds=settings.login_rate_window_seconds,
+    )
+
+
+def require_registration_rate_limit(request: Request) -> None:
+    settings = get_auth_settings()
+    _require_ip_rate_limit(
+        request,
+        action="registration",
+        limit=settings.registration_rate_limit,
+        window_seconds=settings.registration_rate_window_seconds,
+    )
+
+
+def require_refresh_rate_limit(request: Request) -> None:
+    settings = get_auth_settings()
+    _require_ip_rate_limit(
+        request,
+        action="refresh",
+        limit=settings.refresh_rate_limit,
+        window_seconds=settings.refresh_rate_window_seconds,
+    )
 
 
 def set_refresh_cookie(response: Response, token: str) -> None:

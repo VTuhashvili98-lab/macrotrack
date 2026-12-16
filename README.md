@@ -6,7 +6,7 @@ The project is designed to help users monitor their daily calorie intake and mac
 carbohydrates.
 
 MacroTrack is currently under active development. The API includes a product catalog with nutritional values per
-100 grams, user registration, token-based authentication, Redis-backed login rate limiting, and a personal food
+100 grams, user registration, token-based authentication, Redis-backed authentication rate limiting, and a personal food
 diary with automatic nutritional calculations and totals for a selected time period, personal daily nutrition goals,
 and timezone-aware daily, weekly, and monthly progress tracking.
 
@@ -25,7 +25,7 @@ databases, database migrations, automated testing, and continuous integration.
 | PostgreSQL 18  | Relational database                           |
 | Alembic        | Database schema migrations                    |
 | Docker Compose | PostgreSQL and Redis container management     |
-| Redis 8        | Login rate limiting                           |
+| Redis 8        | Authentication rate limiting                  |
 | uv             | Dependency and Python environment management  |
 | pytest         | Automated testing                             |
 | Ruff           | Code linting and formatting                    |
@@ -89,7 +89,7 @@ databases, database migrations, automated testing, and continuous integration.
 
 - Short-lived JWT access tokens and rotating refresh tokens in HttpOnly cookies.
 - SHA-256 hashes of refresh tokens in PostgreSQL; CSRF protection for authentication requests.
-- Redis-backed login rate limiting: five attempts per IP per 60-second fixed window by default.
+- Redis-backed per-IP rate limiting for registration, login and refresh.
 - Centralized validation error handling without raw input or exception context.
 - Successful user, diary, recipe, favorites, analytics and goal responses use `Cache-Control: no-store`. Handled HTTP and validation errors use the same policy.
 
@@ -165,7 +165,7 @@ macrotrack/
 HTTP requests are handled by FastAPI routers. Shared dependencies supply a database session, authenticate
 users or administrators, and apply authentication policies. Pydantic schemas validate request data and
 serialize responses. Service functions implement business rules and SQL queries using SQLAlchemy models
-and PostgreSQL; Redis stores the temporary login rate-limit counters.
+and PostgreSQL; Redis stores the temporary authentication rate-limit counters.
 
 Each request uses its own SQLAlchemy session via `get_session()`. The outer write operation uses
 `write_transaction(session)` to commit once or roll back on failure, including a failed commit.
@@ -247,7 +247,11 @@ Alembic only requires the database settings.
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token and cookie lifetime (1–3650 days) |
 | `REFRESH_COOKIE_SECURE` | `true` | Secure cookie flag (true or false) |
 | `LOGIN_RATE_LIMIT` | `5` | Allowed login attempts (positive 32-bit integer) |
-| `LOGIN_RATE_WINDOW_SECONDS` | `60` | Fixed rate-limit window in seconds (positive 32-bit integer) |
+| `LOGIN_RATE_WINDOW_SECONDS` | `60` | Login window in seconds (positive 32-bit integer) |
+| `REGISTRATION_RATE_LIMIT` | `5` | Allowed registration requests per IP (positive 32-bit integer) |
+| `REGISTRATION_RATE_WINDOW_SECONDS` | `60` | Registration window in seconds (positive 32-bit integer) |
+| `REFRESH_RATE_LIMIT` | `30` | Allowed refresh requests per IP (positive 32-bit integer) |
+| `REFRESH_RATE_WINDOW_SECONDS` | `60` | Refresh window in seconds (positive 32-bit integer) |
 
 Fixed API and security policies remain non-configurable, including pagination bounds, the HS256 signing
 algorithm and the refresh cookie's HttpOnly, SameSite and path attributes. Redis uses no automatic retries
@@ -530,10 +534,26 @@ and coordinate logout with in-flight refresh requests, including across tabs. If
 using the old cookie, the successor token is not revoked by logout. Already-issued access tokens remain valid
 until expiry (up to the configured access token lifetime, 15 minutes by default). See [security review](docs/security-review.md) for deployment limitations.
 
-Login is limited by client IP to five attempts in a 60-second fixed window by default; excess requests
-receive `429` with `Retry-After`. Login returns `503` when Redis is unavailable instead of bypassing the limit.
-Registration and refresh do not currently have this rate limiter. Configure trusted reverse proxies correctly
-before relying on the IP-based limit in production.
+Authentication rate limits use independent Redis fixed-window counters keyed by the ASGI client IP:
+
+| Endpoint | Default requests per IP | Window |
+|---|---:|---:|
+| `POST /users` (registration) | 5 | 60 seconds |
+| `POST /auth/login` | 5 | 60 seconds |
+| `POST /auth/refresh` | 30 | 60 seconds |
+
+The limits run before password hashing/verification or token rotation; requests reaching the guard
+count regardless of whether they succeed. For login and refresh the CSRF header is checked first.
+Missing or invalid refresh cookies count if the CSRF check passes. Requests rejected during initial
+JSON decoding may not reach the guard. Counters start on the first request and expire without renewal.
+Excess requests receive `429` with `Retry-After` (the full configured window, a conservative wait).
+Missing client addresses or Redis errors return `503` instead of bypassing the limit. Rate-limit
+responses have `Cache-Control: no-store`. A blocked refresh does not rotate or revoke the cookie.
+Logout is deliberately not rate-limited so a user can always attempt to revoke the session.
+
+The application does not directly trust forwarding headers. Configure trusted reverse proxies
+correctly in production; IP-only limits do not prevent distributed abuse and shared IPs share a quota.
+Tune the limits for expected usage and add gateway-level controls as needed.
 
 Absolute session expiry and refresh-token family reuse detection are not yet implemented.
 
@@ -939,7 +959,7 @@ logout, concurrent token operations, and Redis rate limiting (including service 
 database infrastructure tests cover validated settings and the session factories. Timestamp tests cover
 explicit offsets, UTC normalization, invalid boundaries, and daylight saving transitions.
 
-Ordinary API tests stub the login counter for isolation; dedicated Redis integration tests use database 15.
+Ordinary API tests stub authentication counters for isolation; dedicated Redis integration tests use database 15.
 Do not point tests at a shared Redis instance where database 15 contains valuable data.
 
 The test infrastructure in `tests/conftest.py` creates a single PostgreSQL engine per pytest session, targeting
@@ -1049,6 +1069,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] User model, registration service, and `POST /users` endpoint
 - [x] Password hashing and registration validation
 - [x] User login and token-based authentication
+- [x] Redis rate limiting for registration, login and refresh
 - [x] Authenticated user profile endpoint
 - [x] Personal favorite products
 - [x] User-specific nutrition authorization
@@ -1068,7 +1089,6 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] Personal recipes, ingredient lists and portion calculations
 - [x] Recipe portions in diary with historical snapshots
 - [x] Daily nutrition analytics with period totals and averages
-- [ ] Historical nutrition goals
 
 **Phase 4 — Future Improvements**
 
@@ -1087,7 +1107,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 
 **Status: Active development — MVP**
 
-The backend supports the product catalog, user registration, access and refresh tokens, login rate limiting,
+The backend supports the product catalog, user registration, access and refresh tokens, authentication rate limiting,
 favorites, personal recipes, food diary CRUD, nutrition analytics, personal daily goals, and daily, weekly, and monthly progress tracking.
 Historical goals and deployment are upcoming.
 

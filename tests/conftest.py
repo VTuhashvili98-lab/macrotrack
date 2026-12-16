@@ -18,6 +18,10 @@ def auth_test_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("REFRESH_COOKIE_SECURE", "true")
     monkeypatch.setenv("LOGIN_RATE_LIMIT", "5")
     monkeypatch.setenv("LOGIN_RATE_WINDOW_SECONDS", "60")
+    monkeypatch.setenv("REGISTRATION_RATE_LIMIT", "5")
+    monkeypatch.setenv("REGISTRATION_RATE_WINDOW_SECONDS", "60")
+    monkeypatch.setenv("REFRESH_RATE_LIMIT", "30")
+    monkeypatch.setenv("REFRESH_RATE_WINDOW_SECONDS", "60")
     get_auth_settings.cache_clear()
     try:
         yield
