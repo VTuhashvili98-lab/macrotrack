@@ -14,6 +14,15 @@ PARAMS = {"day": "2026-12-15", "timezone_name": "Europe/Moscow"}
 TARGETS = {"calories": "400", "protein": "20", "fat": "0", "carbs": "30"}
 
 
+@pytest.fixture(autouse=True)
+def known_goal_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fixed calendar dates in these tests must have a goal already in effect.
+    monkeypatch.setattr(
+        "macrotrack.services.nutrition_goals._now",
+        lambda: datetime(2000, 1, 1, tzinfo=timezone.utc),
+    )
+
+
 @pytest.fixture
 def progress_users(
     db_session: Session,
@@ -68,7 +77,8 @@ def test_progress_lifecycle(
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     data = response.json()
-    assert set(data) == {"start", "end", *TARGETS}
+    assert set(data) == {"start", "end", "goal_days", "period_days", *TARGETS}
+    assert data["goal_days"] == data["period_days"] == 1
     assert datetime.fromisoformat(data["start"]) == datetime(
         2026, 12, 14, 21, tzinfo=timezone.utc
     )
@@ -312,6 +322,7 @@ def test_calendar_progress(
     assert datetime.fromisoformat(data["end"]) == end
     if period == "day":
         assert data == client.get(URL, headers=owner, params=PARAMS).json()
+    assert data["goal_days"] == data["period_days"] == days
     expected = {"calories": 400, "protein": 20, "fat": 10, "carbs": 60}
     for name, consumed in expected.items():
         target = Decimal(TARGETS[name]) * days

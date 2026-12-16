@@ -19,6 +19,15 @@ DAY = date(2026, 12, 15)
 ZONE = "Europe/Moscow"
 
 
+@pytest.fixture(autouse=True)
+def known_goal_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fixed calendar dates in these tests must have a goal already in effect.
+    monkeypatch.setattr(
+        "macrotrack.services.nutrition_goals._now",
+        lambda: datetime(2000, 1, 1, tzinfo=timezone.utc),
+    )
+
+
 @pytest.fixture
 def progress_data(db_session: Session) -> tuple[int, int, int]:
     owner = User(username="progress_owner", password_hash="unused")

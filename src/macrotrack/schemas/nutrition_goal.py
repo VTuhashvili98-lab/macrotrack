@@ -21,3 +21,12 @@ class NutritionGoalRead(BaseModel):
     carbs: Decimal
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+
+class NutritionGoalVersion(BaseModel):
+    calories: Decimal
+    protein: Decimal
+    fat: Decimal
+    carbs: Decimal
+    valid_from: AwareDatetime
+    valid_until: AwareDatetime | None

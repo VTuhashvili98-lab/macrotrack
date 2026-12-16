@@ -783,6 +783,7 @@ All endpoints require `Authorization: Bearer ACCESS_TOKEN`. The user ID is deriv
 | GET | `/nutrition-goals` | Retrieve the current daily goal | 200 |
 | PUT | `/nutrition-goals` | Create or fully replace the daily goal | 200 |
 | DELETE | `/nutrition-goals` | Delete the current goal | 204 |
+| GET | `/nutrition-goals/history` | List historical and current goal versions | 200 |
 | GET | `/nutrition-goals/progress` | Calculate daily, weekly, or monthly progress | 200 |
 
 ### Set a daily goal
@@ -806,10 +807,24 @@ Calories are measured in kcal and macronutrients in grams per day. All four fiel
 Calories must be positive; macronutrients may be zero. Each value must be at most 999999.99
 with at most two decimal places. Unknown fields are rejected.
 
-Each user has at most one goal, stored with the user ID as its primary key and foreign key.
-PUT uses an atomic PostgreSQL UPSERT and returns the four targets plus timezone-aware
-`created_at` and `updated_at` timestamps. GET returns the same response structure.
-DELETE returns an empty response body.
+Each user has at most one current goal, stored with the user ID as its primary key and foreign key.
+PUT returns the four targets plus timezone-aware `created_at` and `updated_at` timestamps.
+GET returns the same response structure. Identical PUT requests are no-ops. Changes archive the
+previous goal in `nutrition_goal_history` and start a new version atomically. DELETE closes the
+active version and returns an empty response body; it does not erase history. The user row is
+locked during writes to serialize simultaneous creates, updates and deletions.
+
+### Goal history
+
+`GET /nutrition-goals/history?limit=100&offset=0` returns the authenticated user's versions
+(newest first, maximum limit 100). Each includes the four daily targets, `valid_from` (inclusive)
+and `valid_until` (exclusive; null for the current goal). No goal returns an empty list.
+Versions are recorded at server write time in UTC; backdating and future scheduling are not supported.
+Changes within a day are all stored. Deleting the user cascades to all goal history.
+
+Migration `e6b7c12a04f9` retains existing current goals and treats their existing `updated_at`
+as the start of the known version. Earlier overwritten or deleted goals cannot be reconstructed.
+Stop old writers before upgrading. Downgrade is blocked if archived versions exist.
 
 ### Calendar progress
 
@@ -832,8 +847,9 @@ GET /nutrition-goals/progress?day=2026-12-15&timezone_name=Europe/Moscow&period=
 ```
 
 The week runs from Monday 14 December to Monday 21 December (exclusive) in this example.
-The month runs from 1 December to 1 January (exclusive). Targets cover the **entire** period,
-including future days. The response contains one aggregate per nutrient for the period.
+The month runs from 1 December to 1 January (exclusive). Targets cover days with known goals, including future days while a goal is active.
+The response contains one aggregate per nutrient, `goal_days` (days with a goal)
+and `period_days` (all requested calendar days).
 Omitting `period` is equivalent to `period=day`.
 
 Example daily response:
@@ -842,6 +858,8 @@ Example daily response:
 {
   "start": "2026-12-15T00:00:00+03:00",
   "end": "2026-12-16T00:00:00+03:00",
+  "goal_days": 1,
+  "period_days": 1,
   "calories": {"target": "3200", "consumed": "1600", "remaining": "1600", "percentage": "50"},
   "protein": {"target": "160", "consumed": "80", "remaining": "80", "percentage": "50"},
   "fat": {"target": "90", "consumed": "45", "remaining": "45", "percentage": "50"},
@@ -857,23 +875,27 @@ so JSON serialization does not lose offset precision. The server environment mus
 
 For each nutrient:
 
-- `target`: current daily goal multiplied by the number of local calendar days (1, 7, or 28–31).
-  A DST transition does not change the multiplier.
-- `consumed`: total from the user's diary for the requested period, independent of pagination.
+- `target`: sum of the daily goals active immediately before each local day's exclusive end.
+  A goal created or changed during a day applies to that entire day; a change at midnight applies
+  to the new day. Deletion during a day makes that day uncovered unless a goal is recreated.
+  A DST transition does not change a day's weighting.
+- `consumed`: total saved nutrients from the user's diary on covered days only, independent of
+  pagination. Use nutrition analytics for consumption across uncovered days as well.
 - `remaining`: target minus consumed; may be negative.
 - `percentage`: consumed divided by target, multiplied by 100; may exceed 100.
   A zero target produces JSON `null` instead of a percentage.
 
-An empty period returns zero consumption. Decimal values are serialized as strings without a
+A covered period with no diary entries returns zero consumption. Decimal values are serialized as strings without a
 guaranteed fixed scale or explicit percentage rounding.
 
-One SQL statement reads the current goal and totals for the authenticated user. Historical periods
-use the current goal and the saved nutritional values for each entry. Goal history is not implemented yet.
+One SQL statement reads historical goals and diary totals for the authenticated user.
+Periods without any covered days return 404. Historical days before the first known goal or
+in deletion gaps are not assigned a later goal.
 
 ### Errors
 
 - `401 Unauthorized`: missing or invalid access token.
-- `404 Not Found`: no goal exists for the current user (GET, DELETE, or progress).
+- `404 Not Found`: no current goal exists (GET, DELETE) or no goal covers the requested period (progress).
 - `422 Unprocessable Content`: invalid goal data, date, period, or time zone, including skipped calendar days.
 - Successful responses and handled validation and not-found errors include `Cache-Control: no-store`.
 
@@ -1042,6 +1064,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 - [x] Paginated diary history
 - [x] Daily nutritional progress against personal goals
 - [x] Weekly and monthly nutritional progress
+- [x] Goal history and historical progress
 - [x] Personal recipes, ingredient lists and portion calculations
 - [x] Recipe portions in diary with historical snapshots
 - [x] Daily nutrition analytics with period totals and averages
