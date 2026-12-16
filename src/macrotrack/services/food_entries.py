@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -14,6 +14,7 @@ from macrotrack.schemas.food_entry import (
     FoodEntrySummary,
     FoodEntryUpdate,
 )
+from macrotrack.time_utils import to_utc
 
 
 class InvalidPeriodError(ValueError):
@@ -75,16 +76,17 @@ def get_food_entry(
     return entries[0] if entries else None
 
 
-def _validate_period(start: datetime, end: datetime) -> None:
+def _normalize_period(start: datetime, end: datetime) -> tuple[datetime, datetime]:
     if start.utcoffset() is None or end.utcoffset() is None:
         raise InvalidPeriodError("Period boundaries must include a timezone")
     try:
-        start_utc = start.astimezone(timezone.utc)
-        end_utc = end.astimezone(timezone.utc)
-    except OverflowError as exc:
+        start_utc = to_utc(start)
+        end_utc = to_utc(end)
+    except ValueError as exc:
         raise InvalidPeriodError("Period boundaries are out of range") from exc
     if start_utc >= end_utc:
         raise InvalidPeriodError("Start must be before end")
+    return start_utc, end_utc
 
 
 def list_food_entries(
@@ -96,7 +98,7 @@ def list_food_entries(
     limit: int = DEFAULT_PAGE_SIZE,
     offset: int = 0,
 ) -> list[FoodEntryRead]:
-    _validate_period(start, end)
+    start, end = _normalize_period(start, end)
     if not 1 <= limit <= MAX_PAGE_SIZE:
         raise ValueError("Invalid page size")
     if not 0 <= offset <= MAX_PAGE_OFFSET:
@@ -110,7 +112,7 @@ def list_food_entries(
 def summarize_food_entries(
     session: Session, user_id: int, start: datetime, end: datetime
 ) -> FoodEntrySummary:
-    _validate_period(start, end)
+    start, end = _normalize_period(start, end)
     portion = FoodEntry.grams / 100
 
     statement = (

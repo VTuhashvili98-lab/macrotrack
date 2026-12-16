@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date
 from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -10,6 +10,7 @@ from macrotrack.schemas.nutrition_progress import (
 )
 from macrotrack.services.food_entries import InvalidPeriodError, summarize_food_entries
 from macrotrack.services.nutrition_goals import get_nutrition_goal
+from macrotrack.time_utils import InvalidCalendarDayError, calendar_day_bounds
 
 
 def _calculate_nutrient_progress(
@@ -28,13 +29,10 @@ def get_nutrition_progress(
 ) -> NutritionProgressRead | None:
     try:
         zone = ZoneInfo(timezone_name)
-        start = datetime.combine(day, time.min, tzinfo=zone)
-        end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone)
-        if start.astimezone(timezone.utc) >= end.astimezone(timezone.utc):
-            raise InvalidPeriodError("Calendar day has no duration")
+        start, end = calendar_day_bounds(day, zone)
+    except InvalidCalendarDayError as exc:
+        raise InvalidPeriodError(str(exc)) from exc
     except (ZoneInfoNotFoundError, OverflowError, ValueError) as exc:
-        if isinstance(exc, InvalidPeriodError):
-            raise
         raise InvalidPeriodError("Invalid calendar day or timezone") from exc
 
     goal = get_nutrition_goal(session, user_id)

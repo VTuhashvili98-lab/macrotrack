@@ -14,6 +14,7 @@ database_url = URL.create(
     host=settings.postgres_host,
     port=settings.postgres_port,
     database=settings.postgres_db,
+    query={"options": "-c timezone=UTC"},  # Return consistent timestamptz values.
 )
 
 engine = create_engine(database_url)

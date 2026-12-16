@@ -158,6 +158,10 @@ def test_requires_authentication(client: TestClient, headers: dict[str, str]) ->
         {"timezone_name": PARAMS["timezone_name"]},
         {**PARAMS, "day": "invalid"},
         {**PARAMS, "day": "2026-02-30"},
+        {**PARAMS, "day": "0"},
+        {**PARAMS, "day": "2026-12-15T00:00:00"},
+        {"day": "0001-01-01", "timezone_name": "Europe/Moscow"},
+        {"day": "2009-11-01", "timezone_name": "America/St_Johns"},
         {**PARAMS, "timezone_name": ""},
         {**PARAMS, "timezone_name": "a" * 256},
         {**PARAMS, "timezone_name": "Invalid/Zone"},
@@ -199,3 +203,50 @@ def test_daylight_saving(
     start = datetime.fromisoformat(data["start"]).astimezone(timezone.utc)
     end = datetime.fromisoformat(data["end"]).astimezone(timezone.utc)
     assert end - start == timedelta(hours=hours)
+
+
+@pytest.mark.parametrize(
+    ("day", "zone", "expected_start", "hours"),
+    [
+        ("2018-11-04", "America/Sao_Paulo", "2018-11-04T01:00:00-02:00", 23),
+        ("2020-11-01", "America/Havana", "2020-11-01T00:00:00-04:00", 25),
+    ],
+)
+def test_progress_at_midnight_transition(
+    client: TestClient,
+    progress_users: tuple[dict[str, str], dict[str, str], int],
+    day: str,
+    zone: str,
+    expected_start: str,
+    hours: int,
+) -> None:
+    owner, _, product_id = progress_users
+    assert (
+        client.put("/nutrition-goals", headers=owner, json=TARGETS).status_code == 200
+    )
+    start = datetime.fromisoformat(expected_start).astimezone(timezone.utc)
+    end = start + timedelta(hours=hours)
+    for timestamp in (
+        start - timedelta(microseconds=1),
+        start,
+        end - timedelta(microseconds=1),
+        end,
+    ):
+        response = client.post(
+            "/food-entries",
+            headers=owner,
+            json={
+                "product_id": product_id,
+                "grams": "100",
+                "eaten_at": timestamp.isoformat(),
+            },
+        )
+        assert response.status_code == 201
+
+    response = client.get(
+        URL, headers=owner, params={"day": day, "timezone_name": zone}
+    )
+    assert response.status_code == 200
+    assert response.json()["start"] == expected_start
+    assert datetime.fromisoformat(response.json()["end"]) == end
+    assert Decimal(response.json()["calories"]["consumed"]) == 400

@@ -1,4 +1,3 @@
-from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -6,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
 from macrotrack.schemas.nutrition_goal import NutritionGoalRead, NutritionGoalWrite
 from macrotrack.schemas.nutrition_progress import NutritionProgressRead
+from macrotrack.schemas.time import CalendarDate
 from macrotrack.services.nutrition_goals import (
     delete_nutrition_goal,
     get_nutrition_goal,
@@ -53,7 +53,7 @@ def delete_goal(user: CurrentUser, session: DatabaseSession) -> None:
 
 @router.get("/progress", response_model=NutritionProgressRead)
 def read_progress(
-    day: date,
+    day: Annotated[CalendarDate, Query()],
     timezone_name: Annotated[str, Query(min_length=1, max_length=255)],
     user: CurrentUser,
     session: DatabaseSession,
