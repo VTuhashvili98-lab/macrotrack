@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from macrotrack.config import get_auth_settings
 from macrotrack.models.token import RefreshToken
 from macrotrack.models.user import User
 from macrotrack.schemas.user import UserCreate
@@ -59,6 +60,23 @@ def test_refresh_token_expiration(
     assert refresh_token is not None
     assert before <= refresh_token.created_at <= after
     assert refresh_token.expires_at - refresh_token.created_at == timedelta(days=30)
+
+
+def test_configured_refresh_token_expiration(
+    db_session: Session,
+    registered_user: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("REFRESH_TOKEN_EXPIRE_DAYS", "2")
+    get_auth_settings.cache_clear()
+    token = issue_refresh_token(db_session, registered_user.id)
+    db_session.flush()
+
+    record = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(token))
+    )
+    assert record is not None
+    assert record.expires_at - record.created_at == timedelta(days=2)
 
 
 def test_refresh_token_not_revoked(

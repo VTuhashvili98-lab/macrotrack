@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
 from macrotrack.models.product import Product
 from macrotrack.schemas.product import (
     ProductCreate,
@@ -12,10 +13,6 @@ from macrotrack.schemas.product import (
     ProductUpdate,
     normalize_product_text,
 )
-
-DEFAULT_PAGE_SIZE = 100
-MAX_PAGE_SIZE = 100
-MAX_PAGE_OFFSET = 2_147_483_647
 
 
 class ProductNameConflictError(Exception):

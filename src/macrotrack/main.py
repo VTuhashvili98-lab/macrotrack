@@ -2,6 +2,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from macrotrack.config import get_auth_settings
 from macrotrack.routers import (
     auth,
     food_entries,
@@ -11,6 +12,9 @@ from macrotrack.routers import (
     users,
 )
 from macrotrack.services.food_entries import InvalidPeriodError
+
+# Fail at startup when required authentication settings are invalid.
+get_auth_settings()
 
 app = FastAPI()
 app.include_router(food_entries.router)

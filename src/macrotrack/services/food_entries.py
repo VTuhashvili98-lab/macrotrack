@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
 from macrotrack.models.food_entry import FoodEntry
 from macrotrack.models.product import Product
 from macrotrack.schemas.food_entry import (
@@ -13,10 +14,6 @@ from macrotrack.schemas.food_entry import (
     FoodEntrySummary,
     FoodEntryUpdate,
 )
-
-DEFAULT_PAGE_SIZE = 100
-MAX_PAGE_SIZE = 100
-MAX_PAGE_OFFSET = 2_147_483_647
 
 
 class InvalidPeriodError(ValueError):

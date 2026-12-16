@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from macrotrack.config import get_auth_settings
 from macrotrack.models.product import Product
 from macrotrack.models.user import User
 from macrotrack.tokens import create_access_token
@@ -202,11 +203,10 @@ def test_invalid_data_and_id(
 def test_product_used_in_diary_cannot_be_deleted(
     client: TestClient,
     diary_api_data: tuple[dict[str, str], dict[str, str], int],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner, _, product_id = diary_api_data
-    monkeypatch.setenv("ADMIN_API_KEY", "diary-test-admin-key")
-    admin = {"Authorization": "Bearer diary-test-admin-key"}
+    key = get_auth_settings().admin_api_key.get_secret_value()
+    admin = {"Authorization": f"Bearer {key}"}
     entry_id = _create_entry(client, owner, product_id)
 
     response = client.delete(f"/products/{product_id}", headers=admin)

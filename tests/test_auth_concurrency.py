@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, delete, select, text
 from sqlalchemy.orm import Session
 
+from macrotrack.config import TEST_DATABASE_NAME
 from macrotrack.database import engine, get_session
 from macrotrack.main import app
 from macrotrack.models.token import RefreshToken
@@ -25,7 +26,7 @@ CSRF_HEADERS = {"X-CSRF-Protection": "1"}
 def concurrent_db() -> Iterator[tuple[Engine, int, str]]:
     # Committed data is needed because separate connections cannot see
     # the uncommitted outer transaction of the ordinary test fixture.
-    test_engine = create_engine(engine.url.set(database="macrotrack_test"))
+    test_engine = create_engine(engine.url.set(database=TEST_DATABASE_NAME))
     user_id = None
     try:
         with Session(test_engine) as session:
@@ -67,11 +68,9 @@ def wait_for_blocked_sessions(session: Session, pids: list[int]) -> None:
 @pytest.mark.parametrize("revoke_first", [False, True])
 def test_concurrent_refresh_requests(
     concurrent_db: tuple[Engine, int, str],
-    monkeypatch: pytest.MonkeyPatch,
     revoke_first: bool,
 ) -> None:
     test_engine, user_id, token = concurrent_db
-    monkeypatch.setenv("REFRESH_COOKIE_SECURE", "true")
     pids: Queue[int] = Queue()
 
     def independent_session() -> Iterator[Session]:

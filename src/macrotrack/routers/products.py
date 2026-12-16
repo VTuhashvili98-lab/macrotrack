@@ -2,13 +2,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
 
+from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
 from macrotrack.dependencies import DatabaseSession, admin_required
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
 from macrotrack.services import products
 from macrotrack.services.products import (
-    DEFAULT_PAGE_SIZE,
-    MAX_PAGE_OFFSET,
-    MAX_PAGE_SIZE,
     InvalidProductSearchError,
     ProductInUseError,
     ProductNameConflictError,

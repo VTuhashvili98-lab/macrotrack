@@ -20,6 +20,7 @@ databases, database migrations, automated testing, and continuous integration.
 | Python 3.14    | Main programming language                     |
 | FastAPI        | REST API framework                            |
 | Pydantic       | Request validation and response serialization |
+| pydantic-settings | Typed application configuration              |
 | SQLAlchemy     | Object-relational mapping (ORM)               |
 | PostgreSQL 18  | Relational database                           |
 | Alembic        | Database schema migrations                    |
@@ -85,7 +86,7 @@ databases, database migrations, automated testing, and continuous integration.
 
 - Short-lived JWT access tokens and rotating refresh tokens in HttpOnly cookies.
 - SHA-256 hashes of refresh tokens in PostgreSQL; CSRF protection for authentication requests.
-- Redis-backed login rate limiting: five attempts per IP per 60-second fixed window.
+- Redis-backed login rate limiting: five attempts per IP per 60-second fixed window by default.
 - Centralized validation error handling without raw input or exception context.
 - No-store caching policy for successful diary and nutrition goal responses and handled validation errors.
 
@@ -133,6 +134,7 @@ macrotrack/
 │   │   ├── products.py
 │   │   └── users.py
 │   ├── auth.py
+│   ├── config.py          # Centralized application configuration
 │   ├── database.py
 │   ├── dependencies.py   # Shared FastAPI dependencies
 │   ├── main.py            # Application assembly and exception handlers
@@ -140,6 +142,7 @@ macrotrack/
 │   ├── security.py
 │   └── tokens.py
 ├── tests/
+├── .env.example
 ├── alembic.ini
 ├── compose.yaml
 ├── pyproject.toml
@@ -183,17 +186,44 @@ This creates the project's virtual environment and installs dependencies accordi
 
 ### 3. Configure environment variables
 
-Create a `.env` file in the project root:
+Copy the example configuration to a local `.env` file:
 
-```env
-POSTGRES_USER=macrotrack
-POSTGRES_PASSWORD=change_me_locally
-POSTGRES_DB=macrotrack
-ADMIN_API_KEY=replace_with_a_long_random_secret
-JWT_SECRET_KEY=replace_with_a_random_secret_of_at_least_32_bytes
+```bash
+cp .env.example .env
 ```
 
-Replace the example credentials and keys with your own local values. Generate a strong JWT signing secret (for example, with `openssl rand -hex 32`).
+Replace the example credentials and keys with your own local values. Generate two independent strong secrets
+(for example, run `openssl rand -hex 32` once for each secret).
+
+All deployment settings are defined and validated in `src/macrotrack/config.py` using pydantic-settings.
+Settings are grouped into database, Redis, and authentication configuration. Environment variables override
+values from the project-root `.env` file; unspecified optional settings use the defaults below.
+Run the application and migrations from the project root, and restart the application after changing configuration.
+The API rejects missing required settings, blank secrets, invalid ports, timeouts and authentication limits at startup.
+Alembic only requires the database settings.
+
+| Environment variable | Default | Purpose |
+|---|---|---|
+| `POSTGRES_USER` | Required | PostgreSQL username |
+| `POSTGRES_PASSWORD` | Required | PostgreSQL password |
+| `POSTGRES_DB` | Required | PostgreSQL database |
+| `POSTGRES_HOST` | `127.0.0.1` | PostgreSQL host |
+| `POSTGRES_PORT` | `5432` | PostgreSQL port (1–65535) |
+| `REDIS_HOST` | `127.0.0.1` | Redis host |
+| `REDIS_PORT` | `6379` | Redis port (1–65535) |
+| `REDIS_CONNECT_TIMEOUT` | `1.0` | Positive connection timeout in seconds |
+| `REDIS_SOCKET_TIMEOUT` | `1.0` | Positive socket timeout in seconds |
+| `JWT_SECRET_KEY` | Required | JWT signing secret |
+| `ADMIN_API_KEY` | Required | Administrator bearer key |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Access token lifetime (1–525600 minutes) |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Refresh token and cookie lifetime (1–3650 days) |
+| `REFRESH_COOKIE_SECURE` | `true` | Secure cookie flag (true or false) |
+| `LOGIN_RATE_LIMIT` | `5` | Allowed login attempts (positive 32-bit integer) |
+| `LOGIN_RATE_WINDOW_SECONDS` | `60` | Fixed rate-limit window in seconds (positive 32-bit integer) |
+
+Fixed API and security policies remain non-configurable, including pagination bounds, the HS256 signing
+algorithm and the refresh cookie's HttpOnly, SameSite and path attributes. Redis uses no automatic retries
+and database 0, while the integration tests use Redis database 15 and PostgreSQL database `macrotrack_test`.
 
 The `.env` file is excluded from version control and must not be committed to Git.
 
@@ -205,14 +235,14 @@ Start both service containers:
 docker compose up -d
 ```
 
-The database is configured to listen on:
+By default, the database listens on:
 
 ```text
 127.0.0.1:5432
 ```
 
 The Docker Compose configuration uses PostgreSQL 18 with a persistent Docker volume and Redis 8 on
-`127.0.0.1:6379`. Redis stores temporary rate-limit counters and has persistence disabled.
+`127.0.0.1:6379`. Redis stores temporary rate-limit counters and has persistence disabled. Set the corresponding port variables to change the host-side port mappings.
 
 ### 5. Apply database migrations
 
@@ -427,8 +457,8 @@ This is a separate administrator authentication mechanism for the current MVP.
 
 Login and refresh return a JSON object with `access_token` and `token_type` only. The refresh token is delivered
 through a host-only `Set-Cookie` header with `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/auth` and
-a 30-day lifetime. The database stores only its SHA-256 hash. Each successful refresh revokes the old token and
-issues a new one in a single transaction. Access tokens expire after 15 minutes; refresh expiry slides by 30 days
+a 30-day lifetime by default. The database stores only its SHA-256 hash. Each successful refresh revokes the old token and
+issues a new one in a single transaction. By default, access tokens expire after 15 minutes; refresh expiry slides by 30 days
 on each successful rotation. Responses containing tokens have `Cache-Control: no-store`.
 
 The browser stores and attaches the cookie automatically. A frontend should keep the access token in memory,
@@ -446,7 +476,7 @@ Logout returns `204 No Content`, revokes the presented refresh token (if valid),
 It is idempotent even if the cookie is missing or invalid. The frontend must clear its in-memory access token
 and coordinate logout with in-flight refresh requests, including across tabs. If refresh wins a race with logout
 using the old cookie, the successor token is not revoked by logout. Already-issued access tokens remain valid
-until expiry (up to 15 minutes). See [security review](docs/security-review.md) for deployment limitations.
+until expiry (up to the configured access token lifetime, 15 minutes by default). See [security review](docs/security-review.md) for deployment limitations.
 
 Absolute session expiry and refresh-token family reuse detection are not yet implemented.
 

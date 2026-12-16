@@ -5,10 +5,8 @@ from datetime import datetime, timedelta, timezone
 import jwt
 import pytest
 
+from macrotrack.config import JWT_ALGORITHM, get_auth_settings
 from macrotrack.tokens import (
-    ACCESS_TOKEN_EXPIRE_MINUTES,
-    JWT_ALGORITHM,
-    JWT_SECRET_KEY,
     create_access_token,
     decode_access_token,
     generate_refresh_token,
@@ -22,7 +20,7 @@ def _make_valid_payload() -> dict[str, str | datetime]:
     return {
         "sub": "42",
         "iat": now,
-        "exp": now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+        "exp": now + timedelta(minutes=get_auth_settings().access_token_expire_minutes),
         "token_type": "access",
     }
 
@@ -31,13 +29,16 @@ def test_create_access_token() -> None:
     token = create_access_token(user_id=42)
     token_info = jwt.decode(
         jwt=token,
-        key=JWT_SECRET_KEY,
+        key=get_auth_settings().jwt_secret_key.get_secret_value(),
         algorithms=[JWT_ALGORITHM],
     )
 
     assert token_info["sub"] == "42"
     assert token_info["token_type"] == "access"
-    assert token_info["exp"] - token_info["iat"] == ACCESS_TOKEN_EXPIRE_MINUTES * 60
+    assert (
+        token_info["exp"] - token_info["iat"]
+        == get_auth_settings().access_token_expire_minutes * 60
+    )
 
 
 def test_decode_access_token_success() -> None:
@@ -57,7 +58,7 @@ def test_decode_access_token_expired() -> None:
     }
     token = jwt.encode(
         payload=payload,
-        key=JWT_SECRET_KEY,
+        key=get_auth_settings().jwt_secret_key.get_secret_value(),
         algorithm=JWT_ALGORITHM,
     )
     user_id = decode_access_token(token=token)
@@ -93,7 +94,7 @@ def test_decode_access_token_missing_claim(claim: str) -> None:
 
     token = jwt.encode(
         payload=payload,
-        key=JWT_SECRET_KEY,
+        key=get_auth_settings().jwt_secret_key.get_secret_value(),
         algorithm=JWT_ALGORITHM,
     )
 
@@ -106,7 +107,7 @@ def test_decode_access_token_wrong_token_type() -> None:
 
     token = jwt.encode(
         payload=payload,
-        key=JWT_SECRET_KEY,
+        key=get_auth_settings().jwt_secret_key.get_secret_value(),
         algorithm=JWT_ALGORITHM,
     )
 
@@ -119,7 +120,7 @@ def test_decode_access_token_invalid_subject() -> None:
 
     token = jwt.encode(
         payload=payload,
-        key=JWT_SECRET_KEY,
+        key=get_auth_settings().jwt_secret_key.get_secret_value(),
         algorithm=JWT_ALGORITHM,
     )
 
@@ -135,7 +136,7 @@ def test_decode_access_token_out_of_range_subject(
 
     token = jwt.encode(
         payload=payload,
-        key=JWT_SECRET_KEY,
+        key=get_auth_settings().jwt_secret_key.get_secret_value(),
         algorithm=JWT_ALGORITHM,
     )
 

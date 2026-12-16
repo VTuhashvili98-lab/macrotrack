@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import Engine, create_engine, delete, select, text
 from sqlalchemy.orm import Session
 
+from macrotrack.config import TEST_DATABASE_NAME
 from macrotrack.database import engine
 from macrotrack.models.food_entry import FoodEntry
 from macrotrack.models.product import Product
@@ -27,7 +28,7 @@ UPDATED_AT = datetime(2026, 12, 15, tzinfo=timezone.utc)
 
 @pytest.fixture
 def concurrent_diary() -> Iterator[tuple[Engine, int, int]]:
-    test_engine = create_engine(engine.url.set(database="macrotrack_test"))
+    test_engine = create_engine(engine.url.set(database=TEST_DATABASE_NAME))
     user_id = None
     product_id = None
     try:

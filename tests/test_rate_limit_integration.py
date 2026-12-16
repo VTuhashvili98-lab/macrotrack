@@ -7,10 +7,9 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from redis import Redis
-from redis.backoff import NoBackoff
-from redis.retry import Retry
 
-from macrotrack.auth import LOGIN_RATE_LIMIT
+from macrotrack.config import TEST_REDIS_DB, get_auth_settings
+from macrotrack.redis_client import create_redis_client
 from macrotrack.services.rate_limit import increment_counter
 
 
@@ -19,15 +18,7 @@ def redis_test_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[tuple[Redis, str]]:
     # Use a separate logical database and unique keys for each test.
-    client = Redis(
-        host="127.0.0.1",
-        port=6379,
-        db=15,
-        decode_responses=True,
-        socket_connect_timeout=1.0,
-        socket_timeout=1.0,
-        retry=Retry(NoBackoff(), 0),
-    )
+    client = create_redis_client(db=TEST_REDIS_DB)
     prefix = f"test:rate_limit:{uuid4().hex}:"
     try:
         assert client.ping()
@@ -111,15 +102,16 @@ def test_login_rate_limit_with_real_redis(
     }
     headers = {"X-CSRF-Protection": "1"}
 
-    for _ in range(LOGIN_RATE_LIMIT):
+    settings = get_auth_settings()
+    for _ in range(settings.login_rate_limit):
         response = client.post("/auth/login", json=credentials, headers=headers)
         assert response.status_code == 401
 
     response = client.post("/auth/login", json=credentials, headers=headers)
     assert response.status_code == 429
-    assert response.headers["Retry-After"] == "60"
+    assert response.headers["Retry-After"] == str(settings.login_rate_window_seconds)
 
     keys = list(redis.scan_iter(match=f"{prefix}*"))
     assert len(keys) == 1
-    assert redis.get(keys[0]) == str(LOGIN_RATE_LIMIT + 1)
+    assert redis.get(keys[0]) == str(settings.login_rate_limit + 1)
     assert redis.ttl(keys[0]) > 0
