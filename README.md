@@ -443,6 +443,8 @@ PostgreSQL, and neither the original password nor `password_hash` is returned.
 - `409 Conflict`: the username is already taken; response body is `{"detail": "Username already taken"}`.
 - `422 Unprocessable Content`: invalid request data, with validation details returned by FastAPI.
 
+Both `POST /users` and `POST /auth/login` accept only `username` and `password`. Unknown fields return `422`.
+
 Registration creates an account but does **not** log the user in or issue access/refresh tokens.
 
 ## Authentication
@@ -538,7 +540,8 @@ Content-Type: application/json
 
 Successful creation returns `201 Created` with the entry ID, product ID and name, portion weight, consumption
 and creation timestamps, and calculated nutritional values. The portion must be positive, no greater than
-999999.99 grams, and have at most two decimal places. The product must exist. The user ID is derived from
+999999.99 grams, and have at most two decimal places. The product must exist. For both POST and PATCH, `product_id` must be a JSON
+integer from 1 to 2147483647. Booleans, strings and floating-point values return `422`. The user ID is derived from
 the access token, never accepted from the request body.
 
 `eaten_at` must be an ISO 8601 datetime with an explicit UTC offset or `Z`. Numeric Unix timestamps,

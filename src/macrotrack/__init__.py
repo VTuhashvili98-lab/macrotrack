@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from macrotrack!")
+"""MacroTrack nutrition tracking API."""

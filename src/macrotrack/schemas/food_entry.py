@@ -8,10 +8,11 @@ from pydantic import (
     Field,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from macrotrack.schemas.time import UtcTimestamp
 
-ProductId = Annotated[int, Field(ge=1, le=2_147_483_647)]
+ProductId = Annotated[int, Field(strict=True, ge=1, le=2_147_483_647)]
 PortionGrams = Annotated[Decimal, Field(gt=0, max_digits=8, decimal_places=2)]
 
 
@@ -49,9 +50,10 @@ class FoodEntrySummary(BaseModel):
 class FoodEntryUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    product_id: ProductId | None = None
-    grams: PortionGrams | None = None
-    eaten_at: UtcTimestamp | None = None
+    # Omitted fields have no OpenAPI default. Explicit nulls are rejected below.
+    product_id: ProductId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    grams: PortionGrams | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    eaten_at: UtcTimestamp | SkipJsonSchema[None] = Field(default_factory=lambda: None)
 
     @model_validator(mode="after")
     def validate_null_values(self) -> Self:
