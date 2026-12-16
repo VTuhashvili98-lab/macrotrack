@@ -119,3 +119,99 @@ def test_recipe_validation(client: TestClient, setup_recipe, change):
 
 def test_recipe_auth(client: TestClient):
     assert client.get("/recipes").status_code == 401
+
+
+def test_recipe_pagination_and_cache(client: TestClient, setup_recipe):
+    owner, other, body = setup_recipe
+    pages = [
+        client.post("/recipes", headers=owner, json=body | {"name": str(i)}).json()
+        for i in range(3)
+    ]
+    for offset, expected in enumerate(reversed(pages)):
+        response = client.get(f"/recipes?limit=1&offset={offset}", headers=owner)
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.json() == [expected]
+        assert len(expected["ingredients"]) == 2
+    url = f"/recipes/{pages[0]['id']}"
+    assert client.patch(url, headers=owner, json={}).status_code == 422
+    denied = client.get(url, headers=other)
+    assert denied.status_code == 404
+    assert denied.headers["Cache-Control"] == "no-store"
+
+
+def test_recipe_limit(client: TestClient, setup_recipe, db_session: Session):
+    owner, _, body = setup_recipe
+    products = [
+        Product(name=f"limit_{i}", calories=1, protein=0, fat=0, carbs=0)
+        for i in range(101)
+    ]
+    db_session.add_all(products)
+    db_session.commit()
+    items = [{"product_id": p.id, "grams": 1} for p in products]
+    assert (
+        client.post(
+            "/recipes", headers=owner, json=body | {"ingredients": items}
+        ).status_code
+        == 422
+    )
+    result = client.post(
+        "/recipes", headers=owner, json=body | {"ingredients": items[:100]}
+    )
+    assert result.status_code == 201
+    assert len(result.json()["ingredients"]) == 100
+
+
+def test_recipe_round_once_and_recalculate(client: TestClient, setup_recipe):
+    owner, _, body = setup_recipe
+    item = body["ingredients"][0] | {"grams": "0.50"}
+    admin = {
+        "Authorization": "Bearer "
+        + get_auth_settings().admin_api_key.get_secret_value()
+    }
+    product = f"/products/{item['product_id']}"
+    assert client.patch(product, headers=admin, json={"calories": 1}).status_code == 200
+    response = client.post(
+        "/recipes",
+        headers=owner,
+        json=body | {"ingredients": [item], "cooked_weight_grams": 1},
+    )
+    result = response.json()
+    assert Decimal(result["total"]["calories"]) == Decimal("0.01")
+    assert Decimal(result["per_100g"]["calories"]) == Decimal("0.50")
+    assert client.patch(product, headers=admin, json={"calories": 2}).status_code == 200
+    updated = client.get(f"/recipes/{result['id']}?grams=2.50", headers=owner).json()
+    assert Decimal(updated["portion"]["calories"]) == Decimal("0.03")
+    assert Decimal(updated["per_100g"]["calories"]) == 1
+
+
+@pytest.mark.parametrize("operation", ["patch", "delete"])
+def test_recipe_commit_rollback(
+    operation, setup_recipe, db_session: Session, monkeypatch
+):
+    from macrotrack.schemas.recipe import RecipeCreate, RecipeUpdate
+    from macrotrack.services.recipes import delete_recipe, get_recipe, save_recipe
+    from macrotrack.tokens import decode_access_token
+
+    owner, _, body = setup_recipe
+    uid = decode_access_token(owner["Authorization"].split()[1])
+    recipe = save_recipe(db_session, uid, RecipeCreate.model_validate(body))
+
+    def fail():
+        raise RuntimeError("commit failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db_session, "commit", fail)
+        with pytest.raises(RuntimeError, match="commit failed"):
+            if operation == "delete":
+                delete_recipe(db_session, uid, recipe.id)
+            else:
+                save_recipe(
+                    db_session,
+                    uid,
+                    RecipeUpdate.model_validate(
+                        {"ingredients": body["ingredients"][:1]}
+                    ),
+                    recipe.id,
+                )
+    assert not db_session.in_transaction()
+    assert get_recipe(db_session, uid, recipe.id) == recipe
