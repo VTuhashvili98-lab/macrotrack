@@ -585,3 +585,120 @@ def test_meal_database_default_and_constraint(
             {"id": entry_id},
         )
     assert exc.value.orig.diag.constraint_name == "ck_food_entries_meal_type"
+
+
+COPY_URL = "/food-entries/copy"
+COPY_TARGET = {"target_day": "2026-12-15", "timezone_name": "Europe/Moscow"}
+COPY_DAY = {**COPY_TARGET, "scope": "day", "source_day": "2026-12-14"}
+DESTINATION = {"start": END, "end": "2026-12-16T00:00:00+03:00"}
+
+
+@pytest.mark.parametrize("scope, count", [("entry", 1), ("meal", 2), ("day", 3)])
+def test_copy_scope(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    scope: str,
+    count: int,
+) -> None:
+    owner, other, product_id = diary_api_data
+    ids = []
+    for headers, meal, timestamp in [
+        (owner, "breakfast", START),
+        (owner, "breakfast", EATEN_AT),
+        (owner, "unassigned", EATEN_AT),
+        (owner, "lunch", END),
+        (other, "breakfast", START),
+    ]:
+        payload = {**_payload(product_id, timestamp), "meal_type": meal}
+        created = client.post("/food-entries", headers=headers, json=payload)
+        ids.append(created.json()["id"])
+
+    if scope == "entry":
+        request = {**COPY_TARGET, "scope": scope, "entry_id": ids[0]}
+    elif scope == "meal":
+        request = {**COPY_DAY, "scope": scope, "meal_type": "breakfast"}
+    else:
+        request = COPY_DAY
+    response = client.post(COPY_URL, headers=owner, json=request)
+    assert response.status_code == 201
+    assert response.json() == {"copied_count": count}
+    assert response.headers["Cache-Control"] == "no-store"
+    entries = client.get("/food-entries", headers=owner, params=DESTINATION).json()
+    assert len(entries) == count + 1
+    assert ids[3] in {row["id"] for row in entries}
+    copies = [row for row in entries if row["id"] not in ids]
+    assert len(copies) == count
+    assert sorted(row["meal_type"] for row in copies) == [
+        "breakfast",
+        "breakfast",
+        "unassigned",
+    ][:count]
+    assert all(row["product_id"] == product_id for row in copies)
+    assert all(Decimal(row["grams"]) == 250 for row in copies)
+    assert datetime.fromisoformat(copies[-1]["eaten_at"]) == datetime.fromisoformat(END)
+    source = {"start": START, "end": END}
+    old = client.get("/food-entries", headers=owner, params=source).json()
+    assert {row["id"] for row in old} == set(ids[:3])
+
+
+def test_copy_access_and_empty_sources(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, other, product_id = diary_api_data
+    entry_id = _create_entry(client, other, product_id)
+    assert client.post(COPY_URL, json=COPY_DAY).status_code == 401
+    for payload in [
+        COPY_DAY,
+        {**COPY_DAY, "scope": "meal", "meal_type": "snack"},
+        {**COPY_TARGET, "scope": "entry", "entry_id": entry_id},
+    ]:
+        response = client.post(COPY_URL, headers=owner, json=payload)
+        assert response.status_code == 404
+        assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"scope": "meal"},
+        {"scope": "unknown"},
+        {"scope": "meal", "meal_type": "brunch"},
+        {"entry_id": 1},
+        {"user_id": 1},
+        {"target_day": "2026-12-14"},
+        {"target_day": "2026-02-29"},
+        {"timezone_name": "Unknown/Zone"},
+    ],
+)
+def test_copy_validation(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    changes: dict[str, object],
+) -> None:
+    owner, _, _ = diary_api_data
+    response = client.post(COPY_URL, headers=owner, json={**COPY_DAY, **changes})
+    assert response.status_code == 422
+
+
+def test_copy_dst(
+    client: TestClient, diary_api_data: tuple[dict[str, str], dict[str, str], int]
+) -> None:
+    owner, _, product_id = diary_api_data
+    for hour in ("01", "02"):
+        payload = _payload(product_id, f"2026-03-07T{hour}:30:00-05:00")
+        created = client.post("/food-entries", headers=owner, json=payload)
+        assert created.status_code == 201
+    request = {
+        "scope": "day",
+        "source_day": "2026-03-07",
+        "target_day": "2026-03-08",
+        "timezone_name": "America/New_York",
+    }
+    assert client.post(COPY_URL, headers=owner, json=request).status_code == 422
+    gap = {"start": "2026-03-08T05:00:00Z", "end": "2026-03-09T04:00:00Z"}
+    assert client.get("/food-entries", headers=owner, params=gap).json() == []
+    request["target_day"] = "2026-11-01"
+    assert client.post(COPY_URL, headers=owner, json=request).status_code == 201
+    fall = {"start": "2026-11-01T04:00:00Z", "end": "2026-11-02T05:00:00Z"}
+    rows = client.get("/food-entries", headers=owner, params=fall).json()
+    assert [datetime.fromisoformat(row["eaten_at"]).hour for row in rows] == [7, 5]

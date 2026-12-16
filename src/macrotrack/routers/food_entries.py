@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, status
 
 from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
 from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
+from macrotrack.schemas.food_copy import CopyRequest, CopyResult
 from macrotrack.schemas.food_entry import (
     FoodEntryCreate,
     FoodEntryRead,
@@ -13,6 +14,7 @@ from macrotrack.schemas.food_entry import (
     MealType,
 )
 from macrotrack.schemas.time import UtcTimestamp
+from macrotrack.services.food_copy import copy_food_entries
 from macrotrack.services.food_entries import (
     ProductNotFoundError,
     create_food_entry,
@@ -91,6 +93,16 @@ def read_meal_summary(
     session: DatabaseSession,
 ) -> list[MealSummary]:
     return summarize_meals(session, user.id, start, end)
+
+
+@router.post("/copy", response_model=CopyResult, status_code=status.HTTP_201_CREATED)
+def copy_entries(
+    data: CopyRequest, user: CurrentUser, session: DatabaseSession
+) -> CopyResult:
+    result = copy_food_entries(session, user.id, data)
+    if result is None:
+        raise _not_found("No food entries found to copy")
+    return result
 
 
 @router.get("/{entry_id}", response_model=FoodEntryRead)

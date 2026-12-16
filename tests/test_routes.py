@@ -14,6 +14,7 @@ def test_api_route_contract() -> None:
         "/auth/refresh": {"post"},
         "/auth/logout": {"post"},
         "/food-entries": {"get", "post"},
+        "/food-entries/copy": {"post"},
         "/food-entries/summary": {"get"},
         "/food-entries/summary/by-meal": {"get"},
         "/nutrition-goals": {"get", "put", "delete"},
