@@ -569,11 +569,14 @@ def test_meal_database_default_and_constraint(
 ) -> None:
     owner, _, product_id = diary_api_data
     entry_id = _create_entry(client, owner, product_id)
-    # Simulate a writer using the schema before meal categories were added.
+    # Omitting the category still uses the database default.
+    columns = (
+        "user_id, product_id, grams, eaten_at, product_name, calories_per_100g, "
+        "protein_per_100g, fat_per_100g, carbs_per_100g"
+    )
     meal = db_session.scalar(
         text(
-            "INSERT INTO food_entries (user_id, product_id, grams, eaten_at) "
-            "SELECT user_id, product_id, grams, eaten_at FROM food_entries "
+            f"INSERT INTO food_entries ({columns}) SELECT {columns} FROM food_entries "
             "WHERE id = :id RETURNING meal_type"
         ),
         {"id": entry_id},

@@ -32,6 +32,11 @@ def test_copy_limit_and_rollback(
         FoodEntry(
             user_id=user_id,
             product_id=product.id,
+            product_name=product.name,
+            calories_per_100g=product.calories,
+            protein_per_100g=product.protein,
+            fat_per_100g=product.fat,
+            carbs_per_100g=product.carbs,
             grams=Decimal("100"),
             eaten_at=source,
         )

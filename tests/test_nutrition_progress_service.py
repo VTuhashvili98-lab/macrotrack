@@ -4,11 +4,11 @@ from decimal import Decimal
 import pytest
 from sqlalchemy.orm import Session
 
-from macrotrack.models.food_entry import FoodEntry
 from macrotrack.models.product import Product
 from macrotrack.models.user import User
+from macrotrack.schemas.food_entry import FoodEntryCreate
 from macrotrack.schemas.nutrition_goal import NutritionGoalWrite
-from macrotrack.services.food_entries import InvalidPeriodError
+from macrotrack.services.food_entries import InvalidPeriodError, create_food_entry
 from macrotrack.services.nutrition_goals import upsert_nutrition_goal
 from macrotrack.services.nutrition_progress import (
     _calculate_nutrient_progress,
@@ -99,14 +99,18 @@ def test_progress_uses_owned_entries_and_current_goal(
         (owner, end),
         (other, start),
     ]:
-        db_session.add(
-            FoodEntry(
-                user_id=user_id,
+        create_food_entry(
+            db_session,
+            user_id,
+            FoodEntryCreate(
                 product_id=product_id,
                 grams=Decimal("100"),
                 eaten_at=eaten_at,
-            )
+            ),
         )
+    product = db_session.get(Product, product_id)
+    assert product is not None
+    product.calories = Decimal("999")
     db_session.commit()
 
     result = get_nutrition_progress(db_session, owner, DAY, ZONE)
