@@ -108,8 +108,11 @@ databases, database migrations, automated testing, and continuous integration.
 
 ### Planned
 
+Future meal grouping refers to separate meal events, such as two individual snacks on one day.
+The diary already supports grouping by category.
+
 - Refresh-token family management and absolute session expiry.
-- Additional portion units.
+- Optional meal grouping and additional portion units.
 - Weekly and monthly nutritional progress tracking.
 - Historical nutrition goals.
 - Product submission requests with administrator review.

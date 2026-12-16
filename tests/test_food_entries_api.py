@@ -3,6 +3,8 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from macrotrack.config import get_auth_settings
@@ -558,3 +560,28 @@ def test_meal_filter_and_totals(
     total = client.get("/food-entries/summary", headers=owner, params=period).json()
     for field in ("calories", "protein", "fat", "carbs"):
         assert sum(Decimal(row[field]) for row in groups) == Decimal(total[field])
+
+
+def test_meal_database_default_and_constraint(
+    client: TestClient,
+    db_session: Session,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+) -> None:
+    owner, _, product_id = diary_api_data
+    entry_id = _create_entry(client, owner, product_id)
+    # Simulate a writer using the schema before meal categories were added.
+    meal = db_session.scalar(
+        text(
+            "INSERT INTO food_entries (user_id, product_id, grams, eaten_at) "
+            "SELECT user_id, product_id, grams, eaten_at FROM food_entries "
+            "WHERE id = :id RETURNING meal_type"
+        ),
+        {"id": entry_id},
+    )
+    assert meal == "unassigned"
+    with pytest.raises(IntegrityError) as exc, db_session.begin_nested():
+        db_session.execute(
+            text("UPDATE food_entries SET meal_type = 'invalid' WHERE id = :id"),
+            {"id": entry_id},
+        )
+    assert exc.value.orig.diag.constraint_name == "ck_food_entries_meal_type"
