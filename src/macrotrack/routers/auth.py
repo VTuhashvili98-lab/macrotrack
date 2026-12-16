@@ -4,6 +4,7 @@ from macrotrack.auth import (
     delete_refresh_cookie,
     set_refresh_cookie,
 )
+from macrotrack.database import write_transaction
 from macrotrack.dependencies import (
     DatabaseSession,
     OptionalRefreshTokenCookie,
@@ -34,23 +35,22 @@ def login(
     response: Response,
     session: DatabaseSession,
 ) -> TokenResponse:
-    user = authenticate_user(
-        session=session,
-        username=user_data.username,
-        password=user_data.password,
-    )
-
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid username or password",
-            headers={"WWW-Authenticate": "Bearer"},
+    with write_transaction(session):
+        user = authenticate_user(
+            session=session,
+            username=user_data.username,
+            password=user_data.password,
         )
 
-    access_token = create_access_token(user.id)
-    refresh_token = issue_refresh_token(session, user.id)
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid username or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
-    session.commit()
+        access_token = create_access_token(user.id)
+        refresh_token = issue_refresh_token(session, user.id)
 
     set_refresh_cookie(response, refresh_token)
 
@@ -67,18 +67,17 @@ def refresh(
     session: DatabaseSession,
     refresh_token: RefreshTokenCookie,
 ) -> TokenResponse:
-    tokens = rotate_refresh_token(session, refresh_token)
+    with write_transaction(session):
+        tokens = rotate_refresh_token(session, refresh_token)
 
-    if tokens is None:
-        session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired refresh token",
-        )
+        if tokens is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired refresh token",
+            )
 
-    access_token, new_refresh_token = tokens
+        access_token, new_refresh_token = tokens
 
-    session.commit()
     set_refresh_cookie(response, new_refresh_token)
 
     return TokenResponse(access_token=access_token)
@@ -94,8 +93,8 @@ def logout(
     refresh_token: OptionalRefreshTokenCookie,
 ) -> Response:
     if refresh_token is not None:
-        revoke_refresh_token(session, refresh_token)
-        session.commit()
+        with write_transaction(session):
+            revoke_refresh_token(session, refresh_token)
 
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     delete_refresh_cookie(response)

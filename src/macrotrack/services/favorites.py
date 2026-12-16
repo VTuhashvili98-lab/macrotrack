@@ -3,6 +3,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from macrotrack.database import write_transaction
 from macrotrack.models.favorite_product import FavoriteProduct
 
 
@@ -16,16 +17,13 @@ def add_favorite(session: Session, user_id: int, product_id: int) -> bool:
         )
     )
     try:
-        session.execute(statement)
-        session.commit()
+        with write_transaction(session):
+            session.execute(statement)
+
     except IntegrityError as exc:
-        session.rollback()
         diag = getattr(exc.orig, "diag", None)
         if getattr(diag, "constraint_name", None) == "fk_favorites_product":
             return False
-        raise
-    except Exception:
-        session.rollback()
         raise
     return True
 
@@ -35,9 +33,5 @@ def remove_favorite(session: Session, user_id: int, product_id: int) -> None:
         FavoriteProduct.user_id == user_id,
         FavoriteProduct.product_id == product_id,
     )
-    try:
+    with write_transaction(session):
         session.execute(statement)
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
