@@ -690,3 +690,17 @@ def test_admin_rejects_non_ascii_credentials(client: TestClient) -> None:
         json={"name": "Example", "calories": 10, "protein": 1, "fat": 0, "carbs": 1},
     )
     assert response.status_code == 401
+
+
+def test_login_rejects_extra_fields(client: TestClient) -> None:
+    credentials = {"username": "LoginExtra", "password": "12345678"}
+    assert client.post("/users", json=credentials).status_code == 201
+    response = client.post(
+        "/auth/login",
+        headers=CSRF_HEADERS,
+        json={**credentials, "unknown": "unexpected"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "unknown"]
+    assert "Set-Cookie" not in response.headers
+    assert "12345678" not in response.text

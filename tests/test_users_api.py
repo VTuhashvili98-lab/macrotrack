@@ -87,3 +87,15 @@ def test_create_user_invalid_username(client: TestClient) -> None:
 
     assert response.status_code == 422
     assert "detail" in response.json()
+
+
+def test_registration_rejects_extra_fields(
+    client: TestClient, db_session: Session
+) -> None:
+    response = client.post(
+        "/users",
+        json={"username": "ExtraField", "password": "12345678", "role": "admin"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "role"]
+    assert db_session.scalar(select(User).where(User.username == "ExtraField")) is None

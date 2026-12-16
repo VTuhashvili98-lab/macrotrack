@@ -444,3 +444,40 @@ def test_timestamp_is_stored_and_returned_in_utc(
     fetched = client.get(f"/food-entries/{data['id']}", headers=owner)
     assert fetched.status_code == 200
     assert fetched.json()["eaten_at"] == data["eaten_at"]
+
+
+@pytest.mark.parametrize("invalid_id", [True, False, "1", 1.0])
+def test_strict_product_id(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    invalid_id: object,
+) -> None:
+    owner, _, product_id = diary_api_data
+    payload = {**_payload(product_id), "product_id": invalid_id}
+    response = client.post("/food-entries", headers=owner, json=payload)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "product_id"]
+
+    entry_id = _create_entry(client, owner, product_id)
+    url = f"/food-entries/{entry_id}"
+    response = client.patch(url, headers=owner, json={"product_id": invalid_id})
+    assert response.status_code == 422
+    # PATCH validation may append the union branch to the field location.
+    errors = response.json()["detail"]
+    assert any(
+        error["loc"][:2] == ["body", "product_id"] and error["type"] == "int_type"
+        for error in errors
+    )
+    assert client.get(url, headers=owner).json()["product_id"] == product_id
+
+
+def test_diary_patch_openapi(client: TestClient) -> None:
+    schema = client.get("/openapi.json").json()["components"]["schemas"][
+        "FoodEntryUpdate"
+    ]
+    assert not schema.get("required")
+    for field in ("product_id", "grams", "eaten_at"):
+        prop = schema["properties"][field]
+        assert "default" not in prop
+        assert prop.get("type") != "null"
+        assert all(item.get("type") != "null" for item in prop.get("anyOf", []))
