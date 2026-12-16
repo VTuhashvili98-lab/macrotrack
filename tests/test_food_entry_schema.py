@@ -112,3 +112,16 @@ def test_read_includes_calculated_nutrients() -> None:
     assert entry.product_name == "Buckwheat"
     assert entry.calories == Decimal("275")
     assert entry.fat == Decimal("2.5")
+
+
+@pytest.mark.parametrize("source", ["product_id", "recipe_id"])
+@pytest.mark.parametrize("invalid_id", [True, False, "1", 1.0, 0, -1])
+def test_source_id_error_location(source: str, invalid_id: object) -> None:
+    with pytest.raises(ValidationError) as create_error:
+        FoodEntryCreate.model_validate(
+            {source: invalid_id, "grams": "100", "eaten_at": EATEN_AT}
+        )
+    assert create_error.value.errors()[0]["loc"] == (source,)
+    with pytest.raises(ValidationError) as update_error:
+        FoodEntryUpdate.model_validate({source: invalid_id})
+    assert update_error.value.errors()[0]["loc"] == (source,)

@@ -6,15 +6,25 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    WithJsonSchema,
     model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from macrotrack.config import MAX_INT32
 from macrotrack.schemas.identifiers import BodyId
 from macrotrack.schemas.time import UtcTimestamp
 
 MealType = Literal["breakfast", "lunch", "dinner", "snack", "unassigned"]
 PortionGrams = Annotated[Decimal, Field(gt=0, max_digits=8, decimal_places=2)]
+
+
+# Keep IDs optional when omitted, but retain the original strict integer error
+# location and non-null OpenAPI schema. Explicit nulls are rejected below.
+OptionalSourceId = Annotated[
+    BodyId | None,
+    WithJsonSchema({"type": "integer", "minimum": 1, "maximum": MAX_INT32}),
+]
 
 
 class FoodEntryCreate(BaseModel):
@@ -25,8 +35,8 @@ class FoodEntryCreate(BaseModel):
         },
     )
 
-    product_id: BodyId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
-    recipe_id: BodyId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    product_id: OptionalSourceId = Field(default_factory=lambda: None)
+    recipe_id: OptionalSourceId = Field(default_factory=lambda: None)
     grams: PortionGrams
     eaten_at: UtcTimestamp
     meal_type: MealType = "unassigned"
@@ -73,8 +83,8 @@ class FoodEntryUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"minProperties": 1})
 
     # Omitted fields have no OpenAPI default. Explicit nulls are rejected below.
-    product_id: BodyId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
-    recipe_id: BodyId | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    product_id: OptionalSourceId = Field(default_factory=lambda: None)
+    recipe_id: OptionalSourceId = Field(default_factory=lambda: None)
     grams: PortionGrams | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     eaten_at: UtcTimestamp | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     meal_type: MealType | SkipJsonSchema[None] = Field(default_factory=lambda: None)
