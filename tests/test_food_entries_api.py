@@ -462,7 +462,12 @@ def test_strict_product_id(
     url = f"/food-entries/{entry_id}"
     response = client.patch(url, headers=owner, json={"product_id": invalid_id})
     assert response.status_code == 422
-    assert response.json()["detail"][0]["loc"] == ["body", "product_id"]
+    # PATCH validation may append the union branch to the field location.
+    errors = response.json()["detail"]
+    assert any(
+        error["loc"][:2] == ["body", "product_id"] and error["type"] == "int_type"
+        for error in errors
+    )
     assert client.get(url, headers=owner).json()["product_id"] == product_id
 
 
