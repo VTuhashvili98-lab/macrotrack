@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from macrotrack.config import get_auth_settings
 from macrotrack.routers import (
     auth,
+    favorites,
     food_entries,
     health,
     nutrition_goals,
@@ -17,6 +18,7 @@ from macrotrack.services.food_entries import InvalidPeriodError
 get_auth_settings()
 
 app = FastAPI()
+app.include_router(favorites.router)
 app.include_router(food_entries.router)
 app.include_router(health.router)
 app.include_router(nutrition_goals.router)

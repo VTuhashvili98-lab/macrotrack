@@ -6,6 +6,7 @@ from macrotrack.database import engine
 from macrotrack.models.base import Base
 
 # Import models to register their tables in Base.metadata.
+from macrotrack.models.favorite_product import FavoriteProduct  # noqa: F401
 from macrotrack.models.food_entry import FoodEntry  # noqa: F401
 from macrotrack.models.nutrition_goal import NutritionGoal  # noqa: F401
 from macrotrack.models.product import Product  # noqa: F401
