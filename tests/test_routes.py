@@ -5,6 +5,8 @@ def test_api_route_contract() -> None:
     expected = {
         "/favorites": {"get"},
         "/favorites/{product_id}": {"put", "delete"},
+        "/recipes": {"get", "post"},
+        "/recipes/{recipe_id}": {"get", "patch", "delete"},
         "/health": {"get"},
         "/products": {"get", "post"},
         "/products/{product_id}": {"get", "patch", "delete"},

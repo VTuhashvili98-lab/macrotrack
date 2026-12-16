@@ -528,6 +528,37 @@ before relying on the IP-based limit in production.
 
 Absolute session expiry and refresh-token family reuse detection are not yet implemented.
 
+## Personal recipes
+
+Use a Bearer access token. Each recipe belongs to its creator. Create one with `POST /recipes`:
+
+```json
+{
+  "name": "Pasta with chicken",
+  "cooked_weight_grams": 1100,
+  "ingredients": [
+    {"product_id": 1, "grams": 300},
+    {"product_id": 2, "grams": 400}
+  ]
+}
+```
+
+Use 1–100 distinct catalog products. Weights are positive grams with up to two decimal places.
+Weigh the finished dish separately to account for water absorbed or lost during cooking.
+For each nutrient, sum the current catalog values multiplied by ingredient grams divided by 100.
+Scale this unrounded total by the requested weight divided by the finished weight. Round only
+the results to two decimal places, with ties rounded up.
+
+- `GET /recipes?limit=10&offset=0` lists personal recipes, newest ID first.
+- `GET /recipes/{recipe_id}?grams=200` returns ingredients, `total`, `per_100g` and `portion`.
+  Omitting grams leaves the portion null. This calculation does not create a diary entry.
+- `PATCH /recipes/{recipe_id}` changes any supplied fields. An ingredients array replaces the
+  entire composition atomically. Empty patches, duplicate products and null values return 422.
+- `DELETE /recipes/{recipe_id}` removes the recipe and its ingredient links (204).
+
+Missing products and inaccessible recipes return 404. Deleting a catalog product still used by
+a recipe returns 409. Editing a product's nutritional values changes future recipe calculations.
+
 ## Food Diary API
 
 All endpoints require the current user's access token:
