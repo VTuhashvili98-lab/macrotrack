@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -12,6 +13,15 @@ START = "2026-12-15T00:00:00Z"
 END = "2026-12-16T00:00:00Z"
 PERIOD = {"start": START, "end": END}
 BODY = {"grams": "150", "eaten_at": START, "meal_type": "lunch"}
+
+
+@pytest.fixture(autouse=True)
+def known_goal_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fixed calendar dates in these tests must have a goal already in effect.
+    monkeypatch.setattr(
+        "macrotrack.services.nutrition_goals._now",
+        lambda: datetime(2000, 1, 1, tzinfo=timezone.utc),
+    )
 
 
 @pytest.fixture

@@ -13,6 +13,8 @@ class NutrientProgress(BaseModel):
 class NutritionProgressRead(BaseModel):
     start: AwareDatetime
     end: AwareDatetime
+    goal_days: int = Field(ge=1)
+    period_days: int = Field(ge=1)
     calories: NutrientProgress
     protein: NutrientProgress
     fat: NutrientProgress

@@ -2,13 +2,19 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
 
+from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
 from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
-from macrotrack.schemas.nutrition_goal import NutritionGoalRead, NutritionGoalWrite
+from macrotrack.schemas.nutrition_goal import (
+    NutritionGoalRead,
+    NutritionGoalVersion,
+    NutritionGoalWrite,
+)
 from macrotrack.schemas.nutrition_progress import NutritionProgressRead
 from macrotrack.schemas.time import CalendarDate
 from macrotrack.services.nutrition_goals import (
     delete_nutrition_goal,
     get_nutrition_goal,
+    list_nutrition_goal_history,
     upsert_nutrition_goal,
 )
 from macrotrack.services.nutrition_progress import get_nutrition_progress
@@ -50,6 +56,16 @@ def write_goal(
 def delete_goal(user: CurrentUser, session: DatabaseSession) -> None:
     if not delete_nutrition_goal(session, user.id):
         raise _not_found()
+
+
+@router.get("/history", response_model=list[NutritionGoalVersion])
+def read_goal_history(
+    user: CurrentUser,
+    session: DatabaseSession,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
+    offset: Annotated[int, Query(ge=0, le=MAX_PAGE_OFFSET)] = 0,
+) -> list[NutritionGoalVersion]:
+    return list_nutrition_goal_history(session, user.id, limit=limit, offset=offset)
 
 
 @router.get("/progress", response_model=NutritionProgressRead)

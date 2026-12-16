@@ -68,6 +68,8 @@ def _progress_data() -> dict[str, object]:
     return {
         "start": "2026-12-15T00:00:00+03:00",
         "end": "2026-12-16T00:00:00+03:00",
+        "goal_days": 1,
+        "period_days": 1,
         **dict.fromkeys(("calories", "protein", "fat", "carbs"), nutrient),
     }
 
