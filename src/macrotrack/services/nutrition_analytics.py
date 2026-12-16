@@ -9,7 +9,10 @@ from macrotrack.models.food_entry import FoodEntry
 from macrotrack.models.product import Product
 from macrotrack.schemas.food_entry import FoodEntrySummary
 from macrotrack.schemas.nutrition_analytics import DailyNutrition, NutritionAnalytics
-from macrotrack.services.food_entries import InvalidPeriodError, nutrition_totals_columns
+from macrotrack.services.food_entries import (
+    InvalidPeriodError,
+    nutrition_totals_columns,
+)
 from macrotrack.time_utils import calendar_day_bounds, to_utc
 
 MAX_ANALYTICS_DAYS = 366
