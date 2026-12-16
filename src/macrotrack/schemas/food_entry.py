@@ -9,6 +9,8 @@ from pydantic import (
     model_validator,
 )
 
+from macrotrack.schemas.time import UtcTimestamp
+
 ProductId = Annotated[int, Field(ge=1, le=2_147_483_647)]
 PortionGrams = Annotated[Decimal, Field(gt=0, max_digits=8, decimal_places=2)]
 
@@ -18,7 +20,7 @@ class FoodEntryCreate(BaseModel):
 
     product_id: ProductId
     grams: PortionGrams
-    eaten_at: AwareDatetime
+    eaten_at: UtcTimestamp
 
 
 class FoodEntryRead(BaseModel):
@@ -49,7 +51,7 @@ class FoodEntryUpdate(BaseModel):
 
     product_id: ProductId | None = None
     grams: PortionGrams | None = None
-    eaten_at: AwareDatetime | None = None
+    eaten_at: UtcTimestamp | None = None
 
     @model_validator(mode="after")
     def validate_null_values(self) -> Self:

@@ -373,3 +373,23 @@ def test_update_replaces_product_and_moves_entry_to_next_day(
     assert summarize_food_entries(
         db_session, user_id, END, next_day
     ).calories == Decimal("500")
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (datetime.min.replace(tzinfo=timezone(timedelta(hours=1))), END),
+        (START, datetime.max.replace(tzinfo=timezone(timedelta(hours=-1)))),
+    ],
+)
+def test_services_reject_utc_overflow(
+    db_session: Session,
+    diary_data: tuple[int, int, int],
+    start: datetime,
+    end: datetime,
+) -> None:
+    user_id, _, _ = diary_data
+    with pytest.raises(InvalidPeriodError, match="out of range"):
+        list_food_entries(db_session, user_id, start, end)
+    with pytest.raises(InvalidPeriodError, match="out of range"):
+        summarize_food_entries(db_session, user_id, start, end)

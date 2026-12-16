@@ -1,7 +1,6 @@
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
-from pydantic import AwareDatetime
 
 from macrotrack.config import DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE
 from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
@@ -11,6 +10,7 @@ from macrotrack.schemas.food_entry import (
     FoodEntrySummary,
     FoodEntryUpdate,
 )
+from macrotrack.schemas.time import UtcTimestamp
 from macrotrack.services.food_entries import (
     ProductNotFoundError,
     create_food_entry,
@@ -57,8 +57,8 @@ def create_entry(
 
 @router.get("", response_model=list[FoodEntryRead])
 def list_entries(
-    start: Annotated[AwareDatetime, Query()],
-    end: Annotated[AwareDatetime, Query()],
+    start: Annotated[UtcTimestamp, Query()],
+    end: Annotated[UtcTimestamp, Query()],
     user: CurrentUser,
     session: DatabaseSession,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
@@ -69,8 +69,8 @@ def list_entries(
 
 @router.get("/summary", response_model=FoodEntrySummary)
 def summarize_entries(
-    start: Annotated[AwareDatetime, Query()],
-    end: Annotated[AwareDatetime, Query()],
+    start: Annotated[UtcTimestamp, Query()],
+    end: Annotated[UtcTimestamp, Query()],
     user: CurrentUser,
     session: DatabaseSession,
 ) -> FoodEntrySummary:

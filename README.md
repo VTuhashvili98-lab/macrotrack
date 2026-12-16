@@ -518,6 +518,10 @@ and creation timestamps, and calculated nutritional values. The portion must be 
 999999.99 grams, and have at most two decimal places. The product must exist. The user ID is derived from
 the access token, never accepted from the request body.
 
+`eaten_at` must be an ISO 8601 datetime with an explicit UTC offset or `Z`. Numeric Unix timestamps,
+naive datetimes and timestamps that cannot be represented in UTC (years 1–9999) are rejected with 422.
+Timestamps are normalized to UTC before storage, and PostgreSQL connections use UTC.
+
 PATCH accepts any subset of `product_id`, `grams`, and `eaten_at`; explicit nulls and extra fields are rejected.
 Successful updates return `200 OK`, and successful deletion returns `204 No Content`.
 
@@ -534,7 +538,7 @@ GET /food-entries?start=2026-12-15T00:00:00%2B03:00&end=2026-12-16T00:00:00%2B03
 | `limit` | Number of entries per page, 1–100; default 100 |
 | `offset` | Number of matching entries to skip, 0–2147483647; default 0 |
 
-The service compares period boundaries as UTC instants. Clients specify the appropriate local-day boundaries
+The same timestamp validation applies to `start` and `end`. The service normalizes both period boundaries to UTC before querying. Clients specify the appropriate local-day boundaries
 and URL-encode numeric timezone offsets when constructing query strings. The interval is half-open:
 `start <= eaten_at < end`.
 
@@ -638,9 +642,12 @@ Example response:
 }
 ```
 
-The service derives local calendar-day boundaries using Python's `ZoneInfo`. The interval is
-half-open: `start <= eaten_at < end`. A day can span 23 or 25 hours during daylight saving transitions.
-The server environment must provide IANA time zone data.
+The service accepts `day` only as a calendar date (not a Unix timestamp or datetime). It derives local calendar-day
+boundaries using Python's `ZoneInfo`. The interval is half-open: `start <= eaten_at < end`. A day can span
+23 or 25 hours during daylight saving transitions. A missing midnight starts at the first real local instant;
+a repeated midnight uses the earliest occurrence. Skipped days and rare historical day boundaries that cannot
+be represented by one continuous interval are rejected. Historical offsets with seconds are returned in UTC,
+so JSON serialization does not lose offset precision. The server environment must provide IANA time zone data.
 
 For each nutrient:
 

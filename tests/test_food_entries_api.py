@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -353,3 +354,93 @@ def test_period_compares_absolute_instants(
     )
     assert response.status_code == 422
     assert response.json() == {"detail": "Start must be before end"}
+
+
+@pytest.mark.parametrize(
+    "timestamp",
+    [
+        1760000000,
+        "1760000000",
+        "0001-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59-01:00",
+        "2026-12-15T09:00:00",
+    ],
+)
+def test_create_and_update_reject_invalid_timestamps(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    timestamp: int | str,
+) -> None:
+    owner, _, product_id = diary_api_data
+    entry_id = _create_entry(client, owner, product_id)
+    url = f"/food-entries/{entry_id}"
+    original = client.get(url, headers=owner).json()
+
+    response = client.post(
+        "/food-entries",
+        headers=owner,
+        json={**_payload(product_id), "eaten_at": timestamp},
+    )
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+    response = client.patch(url, headers=owner, json={"eaten_at": timestamp})
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+    assert client.get(url, headers=owner).json() == original
+
+
+@pytest.mark.parametrize("path", ["/food-entries", "/food-entries/summary"])
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"start": "1760000000", "end": END},
+        {"start": START, "end": "1760000000"},
+        {"start": "0001-01-01T00:00:00+01:00", "end": END},
+        {"start": START, "end": "9999-12-31T23:59:59-01:00"},
+        {"start": "2026-12-14T00:00:00+03:00", "end": "2026-12-13T21:00:00Z"},
+    ],
+)
+def test_invalid_timestamp_boundaries(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    path: str,
+    params: dict[str, str],
+) -> None:
+    owner, _, _ = diary_api_data
+    response = client.get(path, headers=owner, params=params)
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "expected"),
+    [
+        ("0001-01-01T01:00:00+01:00", datetime.min.replace(tzinfo=timezone.utc)),
+        (
+            "9999-12-31T22:59:59.999999-01:00",
+            datetime.max.replace(tzinfo=timezone.utc),
+        ),
+        (
+            "2026-12-15T09:00:00+03:00",
+            datetime(2026, 12, 15, 6, tzinfo=timezone.utc),
+        ),
+    ],
+)
+def test_timestamp_is_stored_and_returned_in_utc(
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    timestamp: str,
+    expected: datetime,
+) -> None:
+    owner, _, product_id = diary_api_data
+    response = client.post(
+        "/food-entries", headers=owner, json=_payload(product_id, timestamp)
+    )
+    assert response.status_code == 201
+    data = response.json()
+    actual = datetime.fromisoformat(data["eaten_at"])
+    assert actual == expected
+    assert actual.utcoffset() == timezone.utc.utcoffset(actual)
+    fetched = client.get(f"/food-entries/{data['id']}", headers=owner)
+    assert fetched.status_code == 200
+    assert fetched.json()["eaten_at"] == data["eaten_at"]
