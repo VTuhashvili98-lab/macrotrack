@@ -10,6 +10,8 @@ from macrotrack.auth import (
     require_admin,
     require_csrf_header,
     require_login_rate_limit,
+    require_refresh_rate_limit,
+    require_registration_rate_limit,
 )
 from macrotrack.config import MAX_INT32
 from macrotrack.database import get_session
@@ -34,4 +36,6 @@ def prevent_caching(response: Response) -> None:
 admin_required = Depends(require_admin)
 csrf_required = Depends(require_csrf_header)
 login_rate_limit = Depends(require_login_rate_limit)
+registration_rate_limit = Depends(require_registration_rate_limit)
+refresh_rate_limit = Depends(require_refresh_rate_limit)
 no_store = Depends(prevent_caching)

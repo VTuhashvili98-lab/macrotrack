@@ -1,6 +1,11 @@
 from fastapi import APIRouter, HTTPException, status
 
-from macrotrack.dependencies import CurrentUser, DatabaseSession, no_store
+from macrotrack.dependencies import (
+    CurrentUser,
+    DatabaseSession,
+    no_store,
+    registration_rate_limit,
+)
 from macrotrack.models.user import User
 from macrotrack.schemas.user import UserCreate, UserRead
 from macrotrack.services.users import UsernameAlreadyExistsError, register_user
@@ -12,6 +17,7 @@ router = APIRouter(prefix="/users", tags=["Users"], dependencies=[no_store])
     "",
     response_model=UserRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[registration_rate_limit],
 )
 def create_user(
     user_data: UserCreate,

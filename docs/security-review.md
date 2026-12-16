@@ -19,10 +19,11 @@ This is not a penetration test or a production security certification.
 - Login, refresh and logout require a custom CSRF header. Keep the frontend
   same-origin, or configure CORS for explicitly trusted origins only.
 - Logout revokes the presented refresh token and expires its cookie.
-- Login limits attempts by client IP using an atomic Redis fixed-window counter
-  (five attempts per 60 seconds by default). Excess requests receive HTTP 429
-  with Retry-After; Redis failures deny login with HTTP 503. Integration tests
-  use a dedicated Redis database.
+- Registration, login and refresh have separate per-client-IP atomic Redis fixed-window
+  counters (defaults: 5, 5 and 30 requests per 60 seconds). Excess requests receive HTTP 429
+  with Retry-After; Redis failures or missing client addresses deny the operation with HTTP 503.
+  The limits run before password or token work; blocked refreshes do not rotate tokens.
+  Logout remains available independently of these quotas. Integration tests use a dedicated Redis database.
 - Required database and authentication settings are validated centrally; secrets
   use SecretStr and validation errors hide input. The two authentication secrets must differ and each must contain at least
   32 UTF-8 bytes after trimming. Generate them independently because length alone cannot guarantee entropy.
@@ -34,7 +35,7 @@ This is not a penetration test or a production security certification.
 
 | Priority | Finding | Required follow-up |
 | --- | --- | --- |
-| High | Registration and refresh lack rate limiting; login is limited only by client IP | Add complementary limits at a shared gateway or application layer before public deployment. Protect registration (Argon2 work), refresh, and distributed login attempts. Configure reverse proxy trust so the client IP cannot be spoofed and clients are not all grouped under one proxy address. |
+| High | Registration, login and refresh limits are IP-based only | Add complementary gateway controls for distributed abuse; configure reverse proxy trust so clients cannot spoof IPs and clients are not all grouped under one proxy address. Shared NATs share quotas. |
 | High | Rotation has no token-family tracking or absolute session expiry | Add session/family identifiers, bounded session lifetime and a deliberate reuse policy before relying on long-lived sessions in production. |
 | High | Logout racing a successful refresh can leave the successor active | Coordinate refresh/logout across tabs on frontend; implement family-level revocation for server-side guarantees. Current tests verify revocation winning a race and single-winner rotation, not successor revocation. |
 | High | Production secrets and HTTPS are deployment-dependent | Generate independent high-entropy JWT/admin secrets, enforce HTTPS, leave REFRESH_COOKIE_SECURE enabled, and avoid logging Authorization, Cookie, Set-Cookie or credential bodies. |

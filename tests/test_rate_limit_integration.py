@@ -115,3 +115,71 @@ def test_login_rate_limit_with_real_redis(
     assert len(keys) == 1
     assert redis.get(keys[0]) == str(settings.login_rate_limit + 1)
     assert redis.ttl(keys[0]) > 0
+
+
+def test_auth_rate_limit_buckets_and_refresh_recovery(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    redis_test_state: tuple[Redis, str],
+) -> None:
+    redis, prefix = redis_test_state
+    monkeypatch.setenv("REGISTRATION_RATE_LIMIT", "2")
+    monkeypatch.setenv("REGISTRATION_RATE_WINDOW_SECONDS", "17")
+    monkeypatch.setenv("REFRESH_RATE_LIMIT", "2")
+    monkeypatch.setenv("REFRESH_RATE_WINDOW_SECONDS", "23")
+    get_auth_settings.cache_clear()
+    monkeypatch.setattr(
+        "macrotrack.auth.increment_counter",
+        lambda key, seconds: increment_counter(prefix + key, seconds),
+    )
+    credentials = {"username": f"limit_{uuid4().hex[:16]}", "password": "12345678"}
+    headers = {"X-CSRF-Protection": "1"}
+    assert client.post("/users", json=credentials).status_code == 201
+    assert client.post("/users", json=credentials).status_code == 409
+    blocked_registration = client.post(
+        "/users",
+        json={
+            **credentials,
+            "username": f"limit_{uuid4().hex[:16]}",
+        },
+        headers={"X-Forwarded-For": "192.0.2.123"},
+    )
+    assert blocked_registration.status_code == 429
+    assert blocked_registration.headers["Retry-After"] == "17"
+    # Registration's quota doesn't consume login or refresh allowance.
+    assert (
+        client.post("/auth/login", json=credentials, headers=headers).status_code == 200
+    )
+    assert client.post("/auth/refresh", headers=headers).status_code == 200
+    assert client.post("/auth/refresh", headers=headers).status_code == 200
+    cookie = client.cookies.get("refresh_token")
+    blocked_refresh = client.post("/auth/refresh", headers=headers)
+    assert blocked_refresh.status_code == 429
+    assert blocked_refresh.headers["Retry-After"] == "23"
+    assert client.cookies.get("refresh_token") == cookie
+    assert "Set-Cookie" not in blocked_refresh.headers
+
+    keys = list(redis.scan_iter(match=f"{prefix}*"))
+    assert len(keys) == 3
+    for action, count, ttl in (
+        ("registration", 3, 17),
+        ("login", 1, 60),
+        ("refresh", 3, 23),
+    ):
+        key = next(k for k in keys if f"rate_limit:{action}:ip:" in k)
+        assert redis.get(key) == str(count)
+        assert 0 < redis.ttl(key) <= ttl
+        if action == "refresh":
+            # Simulate window expiry; the rate-limited request did not revoke
+            # or rotate the cookie, so normal refresh can resume.
+            assert redis.pexpire(key, 1)
+            deadline = monotonic() + 2
+            while redis.exists(key) and monotonic() < deadline:
+                sleep(0.01)
+            assert not redis.exists(key)
+    assert client.post("/auth/refresh", headers=headers).status_code == 200
+    assert client.cookies.get("refresh_token") != cookie
+    # Logout must remain available even when the refresh quota is exhausted.
+    assert client.post("/auth/refresh", headers=headers).status_code == 200
+    assert client.post("/auth/refresh", headers=headers).status_code == 429
+    assert client.post("/auth/logout", headers=headers).status_code == 204

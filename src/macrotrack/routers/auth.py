@@ -11,6 +11,7 @@ from macrotrack.dependencies import (
     RefreshTokenCookie,
     csrf_required,
     login_rate_limit,
+    refresh_rate_limit,
 )
 from macrotrack.schemas.token import TokenResponse
 from macrotrack.schemas.user import UserLogin
@@ -60,7 +61,7 @@ def login(
 @router.post(
     "/refresh",
     response_model=TokenResponse,
-    dependencies=[csrf_required],
+    dependencies=[csrf_required, refresh_rate_limit],
 )
 def refresh(
     response: Response,

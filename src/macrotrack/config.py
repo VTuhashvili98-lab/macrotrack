@@ -70,6 +70,10 @@ class AuthSettings(_Settings):
     refresh_cookie_secure: bool = True
     login_rate_limit: int = Field(default=5, ge=1, le=MAX_INT32)
     login_rate_window_seconds: int = Field(default=60, ge=1, le=MAX_INT32)
+    registration_rate_limit: int = Field(default=5, ge=1, le=MAX_INT32)
+    registration_rate_window_seconds: int = Field(default=60, ge=1, le=MAX_INT32)
+    refresh_rate_limit: int = Field(default=30, ge=1, le=MAX_INT32)
+    refresh_rate_window_seconds: int = Field(default=60, ge=1, le=MAX_INT32)
 
     @field_validator("jwt_secret_key", "admin_api_key")
     @classmethod
