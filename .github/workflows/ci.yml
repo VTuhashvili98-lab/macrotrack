@@ -4,13 +4,22 @@ on:
   pull_request:
     branches:
       - main
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
 
+# Each PR and main have separate groups; keep only the newest run per ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     env:
       POSTGRES_USER: valeriy
@@ -47,6 +56,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.0
@@ -58,10 +69,13 @@ jobs:
         run: uv sync --locked
 
       - name: Check code with Ruff
-        run: uv run ruff check .
+        run: uv run --locked ruff check .
+
+      - name: Check formatting with Ruff
+        run: uv run --locked ruff format --diff .
 
       - name: Check code with mypy
-        run: uv run mypy
+        run: uv run --locked mypy
 
       - name: Create test database
         run: |
@@ -72,7 +86,7 @@ jobs:
       - name: Apply migrations
         env:
           POSTGRES_DB: macrotrack_test
-        run: uv run alembic upgrade head
+        run: uv run --locked alembic upgrade head
 
       - name: Run tests
-        run: uv run pytest -v tests/
+        run: uv run --locked pytest -v tests/
