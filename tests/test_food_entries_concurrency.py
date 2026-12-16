@@ -7,11 +7,9 @@ from secrets import token_hex
 from time import monotonic, sleep
 
 import pytest
-from sqlalchemy import Engine, create_engine, delete, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, select, text
+from sqlalchemy.orm import Session, sessionmaker
 
-from macrotrack.config import TEST_DATABASE_NAME
-from macrotrack.database import engine
 from macrotrack.models.food_entry import FoodEntry
 from macrotrack.models.product import Product
 from macrotrack.models.user import User
@@ -27,12 +25,13 @@ UPDATED_AT = datetime(2026, 12, 15, tzinfo=timezone.utc)
 
 
 @pytest.fixture
-def concurrent_diary() -> Iterator[tuple[Engine, int, int]]:
-    test_engine = create_engine(engine.url.set(database=TEST_DATABASE_NAME))
+def concurrent_diary(
+    independent_session_factory: sessionmaker[Session],
+) -> Iterator[tuple[int, int]]:
     user_id = None
     product_id = None
     try:
-        with Session(test_engine) as session:
+        with independent_session_factory() as session:
             user = User(username=f"race_{token_hex(8)}", password_hash="unused")
             product = Product(
                 name=f"Race product {token_hex(8)}",
@@ -51,27 +50,25 @@ def concurrent_diary() -> Iterator[tuple[Engine, int, int]]:
                     product_id=product_id, grams=Decimal("100"), eaten_at=START
                 ),
             )
-        yield test_engine, user_id, entry.id
+        yield user_id, entry.id
     finally:
-        try:
-            with Session(test_engine) as session:
-                if user_id is not None:
-                    session.execute(delete(User).where(User.id == user_id))
-                if product_id is not None:
-                    session.execute(delete(Product).where(Product.id == product_id))
-                session.commit()
-        finally:
-            test_engine.dispose()
+        with independent_session_factory() as session:
+            if user_id is not None:
+                session.execute(delete(User).where(User.id == user_id))
+            if product_id is not None:
+                session.execute(delete(Product).where(Product.id == product_id))
+            session.commit()
 
 
 def test_concurrent_partial_updates_preserve_both_changes(
-    concurrent_diary: tuple[Engine, int, int],
+    concurrent_diary: tuple[int, int],
+    independent_session_factory: sessionmaker[Session],
 ) -> None:
-    test_engine, user_id, entry_id = concurrent_diary
+    user_id, entry_id = concurrent_diary
     pids: Queue[int] = Queue()
 
     def update_time() -> FoodEntryRead | None:
-        with Session(test_engine) as session:
+        with independent_session_factory() as session:
             session.execute(text("SET LOCAL lock_timeout = '15s'"))
             session.execute(text("SET LOCAL statement_timeout = '20s'"))
             # Preload the ORM object to exercise populate_existing after locking.
@@ -84,7 +81,10 @@ def test_concurrent_partial_updates_preserve_both_changes(
                 session, user_id, entry_id, FoodEntryUpdate(eaten_at=UPDATED_AT)
             )
 
-    with ThreadPoolExecutor(max_workers=1) as pool, Session(test_engine) as gate:
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        independent_session_factory() as gate,
+    ):
         locked = gate.scalar(
             select(FoodEntry).where(FoodEntry.id == entry_id).with_for_update()
         )
@@ -112,7 +112,7 @@ def test_concurrent_partial_updates_preserve_both_changes(
     assert updated.grams == Decimal("150")
     assert updated.eaten_at == UPDATED_AT
     assert updated.calories == Decimal("150")
-    with Session(test_engine) as session:
+    with independent_session_factory() as session:
         persisted = session.get(FoodEntry, entry_id)
         assert persisted is not None
         assert persisted.grams == Decimal("150")

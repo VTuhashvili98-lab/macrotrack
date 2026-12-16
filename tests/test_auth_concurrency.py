@@ -6,11 +6,10 @@ from time import monotonic, sleep
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, delete, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, select, text
+from sqlalchemy.orm import Session, sessionmaker
 
-from macrotrack.config import TEST_DATABASE_NAME
-from macrotrack.database import engine, get_session
+from macrotrack.database import get_session
 from macrotrack.main import app
 from macrotrack.models.token import RefreshToken
 from macrotrack.models.user import User
@@ -23,13 +22,14 @@ CSRF_HEADERS = {"X-CSRF-Protection": "1"}
 
 
 @pytest.fixture
-def concurrent_db() -> Iterator[tuple[Engine, int, str]]:
+def concurrent_db(
+    independent_session_factory: sessionmaker[Session],
+) -> Iterator[tuple[int, str]]:
     # Committed data is needed because separate connections cannot see
     # the uncommitted outer transaction of the ordinary test fixture.
-    test_engine = create_engine(engine.url.set(database=TEST_DATABASE_NAME))
     user_id = None
     try:
-        with Session(test_engine) as session:
+        with independent_session_factory() as session:
             user = register_user(
                 session,
                 UserCreate(username=f"race_{token_hex(8)}", password="12345678"),
@@ -38,16 +38,13 @@ def concurrent_db() -> Iterator[tuple[Engine, int, str]]:
             token = issue_refresh_token(session, user_id)
             session.commit()
 
-        yield test_engine, user_id, token
+        yield user_id, token
     finally:
-        try:
-            if user_id is not None:
-                with Session(test_engine) as session:
-                    # The foreign key cascades deletion to refresh tokens.
-                    session.execute(delete(User).where(User.id == user_id))
-                    session.commit()
-        finally:
-            test_engine.dispose()
+        if user_id is not None:
+            with independent_session_factory() as session:
+                # The foreign key cascades deletion to refresh tokens.
+                session.execute(delete(User).where(User.id == user_id))
+                session.commit()
 
 
 def wait_for_blocked_sessions(session: Session, pids: list[int]) -> None:
@@ -67,14 +64,16 @@ def wait_for_blocked_sessions(session: Session, pids: list[int]) -> None:
 
 @pytest.mark.parametrize("revoke_first", [False, True])
 def test_concurrent_refresh_requests(
-    concurrent_db: tuple[Engine, int, str],
+    concurrent_db: tuple[int, str],
+    independent_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
     revoke_first: bool,
 ) -> None:
-    test_engine, user_id, token = concurrent_db
+    user_id, token = concurrent_db
     pids: Queue[int] = Queue()
 
     def independent_session() -> Iterator[Session]:
-        with Session(test_engine) as session:
+        with independent_session_factory() as session:
             session.execute(text("SET LOCAL lock_timeout = '15s'"))
             session.execute(text("SET LOCAL statement_timeout = '20s'"))
             pid = session.scalar(text("SELECT pg_backend_pid()"))
@@ -97,9 +96,12 @@ def test_concurrent_refresh_requests(
             assert "Set-Cookie" not in response.headers
             return response.status_code, None, None
 
-    app.dependency_overrides[get_session] = independent_session
-    try:
-        with ThreadPoolExecutor(max_workers=2) as pool, Session(test_engine) as gate:
+    with monkeypatch.context() as patch:
+        patch.setitem(app.dependency_overrides, get_session, independent_session)
+        with (
+            ThreadPoolExecutor(max_workers=2) as pool,
+            independent_session_factory() as gate,
+        ):
             locked = gate.scalar(
                 select(RefreshToken)
                 .where(RefreshToken.token_hash == hash_refresh_token(token))
@@ -121,13 +123,11 @@ def test_concurrent_refresh_requests(
                 gate.rollback()
 
             results = [future.result(timeout=25) for future in futures]
-    finally:
-        app.dependency_overrides.pop(get_session, None)
 
     expected = [401, 401] if revoke_first else [200, 401]
     assert sorted(result[0] for result in results) == expected
 
-    with Session(test_engine) as session:
+    with independent_session_factory() as session:
         records = session.scalars(
             select(RefreshToken).where(RefreshToken.user_id == user_id)
         ).all()
