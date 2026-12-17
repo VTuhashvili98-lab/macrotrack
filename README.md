@@ -90,6 +90,7 @@ databases, database migrations, automated testing, and continuous integration.
 - Short-lived JWT access tokens and rotating refresh tokens in HttpOnly cookies.
 - SHA-256 hashes of refresh tokens in PostgreSQL; CSRF protection for authentication requests.
 - Redis-backed per-IP rate limiting for registration, login and refresh.
+- Independent liveness and readiness endpoints, with PostgreSQL and Redis connectivity checks.
 - Centralized validation error handling without raw input or exception context.
 - Successful user, diary, recipe, favorites, analytics and goal responses use `Cache-Control: no-store`. Handled HTTP and validation errors use the same policy.
 
@@ -224,7 +225,7 @@ Replace the example credentials and keys with your own local values. Generate tw
 (for example, run `openssl rand -hex 32` once for each secret).
 
 All deployment settings are defined and validated in `src/macrotrack/config.py` using pydantic-settings.
-Settings are grouped into database, Redis, and authentication configuration. Environment variables override
+Settings are grouped into database, Redis, authentication, session cleanup, and health probe configuration. Environment variables override
 values from the project-root `.env` file; unspecified optional settings use the defaults below.
 Run the application and migrations from the project root, and restart the application after changing configuration.
 The API rejects missing required settings, short or identical secrets, invalid ports, timeouts and authentication limits at startup.
@@ -241,6 +242,7 @@ Alembic only requires the database settings.
 | `REDIS_PORT` | `6379` | Redis port (1–65535) |
 | `REDIS_CONNECT_TIMEOUT` | `1.0` | Positive connection timeout in seconds |
 | `REDIS_SOCKET_TIMEOUT` | `1.0` | Positive socket timeout in seconds |
+| `HEALTH_CHECK_TIMEOUT_SECONDS` | `2.0` | Timeout budget per dependency (positive, at most 30 seconds) |
 | `JWT_SECRET_KEY` | Required | JWT signing secret, at least 32 UTF-8 bytes |
 | `ADMIN_API_KEY` | Required | Independent administrator bearer key, at least 32 UTF-8 bytes |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Access token lifetime (1–525600 minutes) |
@@ -317,18 +319,64 @@ The `--reload` option is intended for local development.
 
 ## API Endpoints
 
-### Health Check
+### Health Checks
 
-| Method | Endpoint  | Description                         |
-|--------|-----------|-------------------------------------|
-| GET    | `/health` | Check API and database connectivity |
+| Method | Endpoint | Purpose | Success | Dependency failure |
+|--------|----------|---------|---------|--------------------|
+| GET | `/health/live` | Liveness: the API process can respond | 200 | Does not check dependencies |
+| GET | `/health/ready` | Readiness: PostgreSQL and Redis respond | 200 | 503 |
+| GET | `/health` | Legacy PostgreSQL-only connectivity check | 200 | 503 |
 
-Successful response:
+All three endpoints are public, require no authentication and return
+`Cache-Control: no-store`. Liveness and the legacy endpoint preserve the
+simple response format: `{"status": "ok"}` on success. The legacy endpoint
+returns `{"status": "unavailable"}` if PostgreSQL is unreachable.
+
+Readiness runs PostgreSQL `SELECT 1` and Redis `PING` concurrently:
 
 ```json
 {
-  "status": "ok"
+  "status": "ok",
+  "postgresql": "ok",
+  "redis": "ok"
 }
+```
+
+If either check fails or times out, readiness returns HTTP 503 with the
+affected dependency marked `"unavailable"` (the other dependency is still
+checked). For example, when Redis is down:
+
+```json
+{
+  "status": "unavailable",
+  "postgresql": "ok",
+  "redis": "unavailable"
+}
+```
+
+No exception texts, connection strings, addresses or credentials are included.
+The probes use the configured database and Redis server, with short-lived
+asynchronous connections independent of the synchronous application pools.
+They do not write data or use the rate limiter. PostgreSQL uses a server-side
+statement timeout as well as the asynchronous deadline; Redis also honors its
+configured connect and socket timeouts without retries.
+`HEALTH_CHECK_TIMEOUT_SECONDS` limits the work for each probe (default 2 seconds);
+driver cancellation and connection cleanup can add some time to the response.
+The probes verify basic connectivity, not schema version, business queries,
+Redis write permissions, or saturation of the application's connection/thread pools.
+
+Use `/health/live` for an orchestrator's liveness probe (restart a stuck process)
+and `/health/ready` for readiness (stop sending traffic while a dependency is down).
+Do not configure readiness as liveness: a PostgreSQL or Redis outage should not
+cause the API process to repeatedly restart. Configure the external probe timeout
+with enough margin for the configured dependency timeout and driver cleanup;
+probe both endpoints periodically, rather than on every application request.
+
+To inspect the endpoints while the API is running:
+
+```bash
+curl -i http://127.0.0.1:8000/health/live
+curl -i http://127.0.0.1:8000/health/ready
 ```
 
 ### Product Catalog
@@ -501,7 +549,7 @@ The API key is read from the `ADMIN_API_KEY` environment variable.
 
 Requests without valid administrator credentials receive HTTP `401 Unauthorized`.
 
-Only product catalog reads and the health check are public GET endpoints. Favorites, the user profile and all food diary
+Only product catalog reads and the health checks are public GET endpoints. Favorites, the user profile and all food diary
 endpoints, including nutrition goals and progress, require a valid user access token.
 
 This is a separate administrator authentication mechanism for the current MVP.
@@ -1045,6 +1093,10 @@ Nutrition goal tests cover database constraints, schema validation, atomic upser
 and API authorization. Progress tests cover decimal calculations, zero targets, exceeded goals,
 empty days, calendar boundaries, DST transitions, invalid dates and time zones, and end-to-end
 integration with the food diary and goal endpoints.
+
+Health tests cover liveness without dependency access, readiness success and all failure combinations,
+concurrent probes, timeouts, sanitized errors, and successful probes against the isolated PostgreSQL
+and Redis test resources.
 
 ### 4. Run static checks
 

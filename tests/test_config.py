@@ -14,6 +14,7 @@ from macrotrack.config import (
     AuthSettings,
     CleanupSettings,
     DatabaseSettings,
+    HealthSettings,
     RedisSettings,
     get_auth_settings,
 )
@@ -23,7 +24,13 @@ from macrotrack.tokens import create_access_token, decode_access_token
 @pytest.fixture
 def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
-    for model in (DatabaseSettings, RedisSettings, AuthSettings, CleanupSettings):
+    for model in (
+        DatabaseSettings,
+        RedisSettings,
+        AuthSettings,
+        CleanupSettings,
+        HealthSettings,
+    ):
         for name in model.model_fields:
             monkeypatch.delenv(name.upper(), raising=False)
             monkeypatch.delenv(name, raising=False)
@@ -49,6 +56,7 @@ def test_load_defaults_from_dotenv(isolated_env: Path) -> None:
     redis = RedisSettings()
     auth = get_auth_settings()
     cleanup = CleanupSettings()
+    assert HealthSettings().health_check_timeout_seconds == 2.0
 
     assert database.postgres_user == "local_user"
     assert database.postgres_password.get_secret_value() == "local_password"
@@ -85,6 +93,7 @@ def test_environment_overrides_dotenv(
     monkeypatch.setenv("REDIS_HOST", "redis")
     monkeypatch.setenv("REDIS_PORT", "6380")
     monkeypatch.setenv("REDIS_CONNECT_TIMEOUT", "2.5")
+    monkeypatch.setenv("HEALTH_CHECK_TIMEOUT_SECONDS", "3.5")
     monkeypatch.setenv("REFRESH_COOKIE_SECURE", "false")
 
     database = DatabaseSettings.model_validate({})
@@ -95,6 +104,7 @@ def test_environment_overrides_dotenv(
     assert redis.redis_host == "redis"
     assert redis.redis_port == 6380
     assert redis.redis_connect_timeout == 2.5
+    assert HealthSettings().health_check_timeout_seconds == 3.5
     assert get_auth_settings().refresh_cookie_secure is False
 
 
@@ -107,6 +117,9 @@ def test_environment_overrides_dotenv(
         (RedisSettings, "REDIS_PORT", "0"),
         (RedisSettings, "REDIS_CONNECT_TIMEOUT", "0"),
         (RedisSettings, "REDIS_SOCKET_TIMEOUT", "nan"),
+        (HealthSettings, "HEALTH_CHECK_TIMEOUT_SECONDS", "0"),
+        (HealthSettings, "HEALTH_CHECK_TIMEOUT_SECONDS", "inf"),
+        (HealthSettings, "HEALTH_CHECK_TIMEOUT_SECONDS", "31"),
         (AuthSettings, "JWT_SECRET_KEY", ""),
         (AuthSettings, "JWT_SECRET_KEY", "a" * 31),
         (AuthSettings, "ADMIN_API_KEY", "b" * 31),
@@ -136,7 +149,8 @@ def test_invalid_configuration(
     model: type[AuthSettings]
     | type[DatabaseSettings]
     | type[RedisSettings]
-    | type[CleanupSettings],
+    | type[CleanupSettings]
+    | type[HealthSettings],
     variable: str,
     value: str,
 ) -> None:
