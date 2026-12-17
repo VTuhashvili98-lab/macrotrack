@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request, Response, status
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -5,6 +8,9 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from macrotrack.config import get_auth_settings, get_health_settings
+from macrotrack.observability.logging import configure_http_logging
+from macrotrack.observability.metrics import HttpMetrics
+from macrotrack.observability.middleware import RequestObservabilityMiddleware
 from macrotrack.routers import (
     auth,
     favorites,
@@ -16,13 +22,24 @@ from macrotrack.routers import (
     recipes,
     users,
 )
+from macrotrack.routers.metrics import create_metrics_router
 from macrotrack.services.food_entries import InvalidPeriodError
 
 # Fail at startup when authentication or health probe settings are invalid.
 get_auth_settings()
 get_health_settings()
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    with configure_http_logging():
+        yield
+
+
+http_metrics = HttpMetrics()
+app = FastAPI(lifespan=lifespan)
+app.add_middleware(RequestObservabilityMiddleware, metrics=http_metrics)
+app.include_router(create_metrics_router(http_metrics))
 app.include_router(favorites.router)
 app.include_router(food_entries.router)
 app.include_router(health.router)
