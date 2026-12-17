@@ -30,6 +30,11 @@ This is not a penetration test or a production security certification.
   with Retry-After; Redis failures or missing client addresses deny the operation with HTTP 503.
   The limits run before password or token work; blocked refreshes do not rotate tokens.
   Logout remains available independently of these quotas. Integration tests use a dedicated Redis database.
+- Session cleanup removes terminal families after a configurable retention window (7 days by default).
+  PostgreSQL cascades deletion to their refresh rows. Active families retain consumed and expired hashes
+  for replay detection. Bounded transactions lock the same family rows as rotation/logout and skip busy
+  rows. The independent watch process runs every hour by default; it must be deployed and supervised
+  separately, or the one-shot command scheduled externally.
 - Required database and authentication settings are validated centrally; secrets
   use SecretStr and validation errors hide input. The two authentication secrets must differ and each must contain at least
   32 UTF-8 bytes after trimming. Generate them independently because length alone cannot guarantee entropy.
@@ -45,7 +50,7 @@ This is not a penetration test or a production security certification.
 | High | Production secrets and HTTPS are deployment-dependent | Generate independent high-entropy JWT/admin secrets, enforce HTTPS, leave REFRESH_COOKIE_SECURE enabled, and avoid logging Authorization, Cookie, Set-Cookie or credential bodies. |
 | Medium | Existing access JWTs survive logout or replay revocation until their expiry (15 minutes by default) | Document this intended MVP trade-off; use session-state checks if immediate revocation becomes necessary. |
 | Medium | Username enumeration and timing differences | Registration exposes conflicts by design; login performs Argon2 only for existing users. Consider dummy verification and abuse controls. |
-| Medium | Expired/revoked refresh rows accumulate | Add scheduled retention/cleanup only after the family deadline (retain consumed hashes while replay detection matters). |
+| Medium | Cleanup requires a running maintenance process or scheduler | Supervise the job, monitor storage growth, and set retention to meet audit requirements. |
 | Medium | XSS can still issue authenticated same-origin requests | Use CSP, safe frontend rendering, dependency updates and no unsafe HTML injection. |
 | Medium | Response lost after a successful commit | Old refresh token is already consumed; frontend may need login again. Coordinate refresh calls and avoid blind retry of rotation. |
 

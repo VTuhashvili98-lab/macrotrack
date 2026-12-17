@@ -246,6 +246,9 @@ Alembic only requires the database settings.
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Access token lifetime (1–525600 minutes) |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Sliding refresh lifetime (1–3650 days) |
 | `AUTH_SESSION_EXPIRE_DAYS` | `90` | Absolute lifetime of a new login session (1–3650 days) |
+| `AUTH_SESSION_RETENTION_DAYS` | `7` | Keep terminal sessions for this many days (0–3650; 0 permits immediate cleanup) |
+| `AUTH_CLEANUP_BATCH_SIZE` | `1000` | Maximum families deleted per transaction (1–10000) |
+| `AUTH_CLEANUP_INTERVAL_SECONDS` | `3600` | Delay between cleanup runs in watch mode (60–604800 seconds) |
 | `REFRESH_COOKIE_SECURE` | `true` | Secure cookie flag (true or false) |
 | `LOGIN_RATE_LIMIT` | `5` | Allowed login attempts (positive 32-bit integer) |
 | `LOGIN_RATE_WINDOW_SECONDS` | `60` | Login window in seconds (positive 32-bit integer) |
@@ -571,10 +574,45 @@ The application does not directly trust forwarding headers. Configure trusted re
 correctly in production; IP-only limits do not prevent distributed abuse and shared IPs share a quota.
 Tune the limits for expected usage and add gateway-level controls as needed.
 
-**Migration:** apply the new Alembic revision before deploying the API. Existing refresh tokens are
-intentionally invalidated because their original rotation lineage cannot be recovered. Existing users must
-log in again; token hashes and user data are preserved. Downgrade also invalidates refresh tokens.
-Retain consumed hashes for the lifetime of their family so replay detection remains effective.
+**Migration:** revision `a32f9d04c8b1` intentionally invalidated pre-family refresh tokens because their
+original rotation lineage could not be recovered. Downgrading that revision also invalidates refresh tokens.
+The subsequent cleanup index migration does not revoke existing sessions.
+
+### Scheduled authentication session cleanup
+
+The maintenance job deletes whole families only when either their absolute expiration or their revocation
+timestamp is at or before the current UTC time minus the configured retention period (7 days by default).
+An unrevoked family with a future absolute deadline is preserved even if its individual tokens are expired
+or consumed; their hashes remain necessary for replay detection. PostgreSQL cascades deletions to the
+family's refresh-token rows, not to the user or their diary. Access JWT behavior is unchanged.
+
+Apply database migrations before starting maintenance. Run one cleanup pass manually or from an external
+scheduler:
+
+```bash
+uv run python -m macrotrack.session_cleanup
+```
+
+For automatic hourly cleanup, run the independent maintenance process:
+
+```bash
+uv run python -m macrotrack.session_cleanup --watch
+```
+
+The watcher runs immediately, then waits `AUTH_CLEANUP_INTERVAL_SECONDS` after each pass. It uses only
+database credentials, not Redis or authentication secrets. Deploy and supervise it separately from the
+API (or schedule the one-shot command with cron/systemd); it is deliberately not started by FastAPI
+workers or the database-only Compose configuration. A database error makes the one-shot command exit
+with a nonzero status; watch mode logs the error type and retries on the next interval. Monitor the
+maintenance process and database growth. Ctrl-C stops watch mode.
+
+Each transaction deletes at most `AUTH_CLEANUP_BATCH_SIZE` family rows in primary-key order. The query
+uses the same family row lock as refresh/logout with `FOR UPDATE SKIP LOCKED`; busy families are left
+for a later run and multiple maintenance processes cannot delete the same family twice. The expiry and
+revocation indexes support the eligibility query. The command reports the number of deleted families,
+not token identifiers or credentials. Cleanup is irreversible; use a longer retention window or a
+separate security audit log if operational requirements call for it. Retention changes take effect on the
+next process start.
 
 ## Personal recipes
 
@@ -975,7 +1013,8 @@ uv run --locked --env-file .env pytest -v tests/
 The test suite includes unit, schema, service, API, and integration tests. Authentication tests cover
 registration, credential validation, JWT claims and expiry, refresh-cookie rotation and revocation, CSRF,
 logout, concurrent refresh/logout in both transaction orderings, delayed refresh responses, and Redis rate limiting (including service failure). Configuration and
-database infrastructure tests cover validated settings and the session factories. Timestamp tests cover
+database infrastructure tests cover validated settings and the session factories. Session cleanup tests cover retention boundaries,
+cascading deletion, preserved replay evidence, bounded transactions, skipped row locks, and CLI retries. Timestamp tests cover
 explicit offsets, UTC normalization, invalid boundaries, and daylight saving transitions.
 
 Ordinary API tests stub authentication counters for isolation; dedicated Redis integration tests use database 15.

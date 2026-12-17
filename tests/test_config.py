@@ -12,6 +12,7 @@ from macrotrack.auth import require_admin, set_refresh_cookie
 from macrotrack.config import (
     JWT_ALGORITHM,
     AuthSettings,
+    CleanupSettings,
     DatabaseSettings,
     RedisSettings,
     get_auth_settings,
@@ -22,7 +23,7 @@ from macrotrack.tokens import create_access_token, decode_access_token
 @pytest.fixture
 def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
-    for model in (DatabaseSettings, RedisSettings, AuthSettings):
+    for model in (DatabaseSettings, RedisSettings, AuthSettings, CleanupSettings):
         for name in model.model_fields:
             monkeypatch.delenv(name.upper(), raising=False)
             monkeypatch.delenv(name, raising=False)
@@ -47,6 +48,7 @@ def test_load_defaults_from_dotenv(isolated_env: Path) -> None:
     database = DatabaseSettings.model_validate({})
     redis = RedisSettings()
     auth = get_auth_settings()
+    cleanup = CleanupSettings()
 
     assert database.postgres_user == "local_user"
     assert database.postgres_password.get_secret_value() == "local_password"
@@ -56,6 +58,9 @@ def test_load_defaults_from_dotenv(isolated_env: Path) -> None:
     assert redis.redis_port == 6379
     assert redis.redis_connect_timeout == redis.redis_socket_timeout == 1.0
     assert auth.access_token_expire_minutes == 15
+    assert cleanup.auth_session_retention_days == 7
+    assert cleanup.auth_cleanup_batch_size == 1000
+    assert cleanup.auth_cleanup_interval_seconds == 3600
     assert auth.refresh_token_expire_days == 30
     assert auth.auth_session_expire_days == 90
     assert auth.refresh_cookie_secure is True
@@ -111,6 +116,10 @@ def test_environment_overrides_dotenv(
         (AuthSettings, "REFRESH_TOKEN_EXPIRE_DAYS", "-1"),
         (AuthSettings, "AUTH_SESSION_EXPIRE_DAYS", "0"),
         (AuthSettings, "AUTH_SESSION_EXPIRE_DAYS", "3651"),
+        (CleanupSettings, "AUTH_SESSION_RETENTION_DAYS", "-1"),
+        (CleanupSettings, "AUTH_CLEANUP_BATCH_SIZE", "0"),
+        (CleanupSettings, "AUTH_CLEANUP_BATCH_SIZE", "10001"),
+        (CleanupSettings, "AUTH_CLEANUP_INTERVAL_SECONDS", "59"),
         (AuthSettings, "REFRESH_COOKIE_SECURE", "0"),
         (AuthSettings, "REFRESH_COOKIE_SECURE", "typo"),
         (AuthSettings, "LOGIN_RATE_LIMIT", "0"),
@@ -124,7 +133,10 @@ def test_environment_overrides_dotenv(
 def test_invalid_configuration(
     isolated_env: Path,
     monkeypatch: pytest.MonkeyPatch,
-    model: type[AuthSettings] | type[DatabaseSettings] | type[RedisSettings],
+    model: type[AuthSettings]
+    | type[DatabaseSettings]
+    | type[RedisSettings]
+    | type[CleanupSettings],
     variable: str,
     value: str,
 ) -> None:

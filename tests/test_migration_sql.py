@@ -1,3 +1,4 @@
+import logging
 from io import StringIO
 
 from alembic import command
@@ -16,6 +17,13 @@ def test_full_offline_upgrade() -> None:
     assert "CREATE TABLE recipes" in sql
     assert "CREATE UNIQUE INDEX uq_products_name_lower" in sql
     assert sql.strip().endswith("COMMIT;")
+
+
+def test_offline_upgrade_preserves_existing_loggers() -> None:
+    logger = logging.getLogger("macrotrack.migration_test")
+    assert not logger.disabled
+    render_sql("head")
+    assert not logger.disabled
 
 
 def test_offline_normalization(db_connection: Connection) -> None:
