@@ -62,6 +62,12 @@ class RedisSettings(_Settings):
     redis_socket_timeout: Timeout = 1.0
 
 
+class CleanupSettings(_Settings):
+    auth_session_retention_days: int = Field(default=7, ge=0, le=3650)
+    auth_cleanup_batch_size: int = Field(default=1000, ge=1, le=10_000)
+    auth_cleanup_interval_seconds: int = Field(default=3600, ge=60, le=604_800)
+
+
 class AuthSettings(_Settings):
     jwt_secret_key: SecretStr
     admin_api_key: SecretStr
