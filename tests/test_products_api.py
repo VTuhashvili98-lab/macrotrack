@@ -42,7 +42,7 @@ def test_crud(client: TestClient, admin: dict[str, str]) -> None:
     assert client.delete(url, headers=admin).status_code == 404
 
 
-def test_name_conflicts(client: TestClient, admin: dict[str, str]) -> None:
+def test_duplicate_without_brand(client: TestClient, admin: dict[str, str]) -> None:
     first = client.post("/products", headers=admin, json=DATA)
     assert first.status_code == 201
     duplicate = client.post(
@@ -211,3 +211,87 @@ def test_patch_openapi(client: TestClient) -> None:
         assert prop.get("type") != "null"
         assert all(item.get("type") != "null" for item in prop.get("anyOf", []))
         assert "default" not in prop
+
+
+@pytest.mark.parametrize("field", ["calories", "protein", "fat", "carbs"])
+def test_nutrient_distinguishes_products(
+    client: TestClient, admin: dict[str, str], field: str
+) -> None:
+    data = {**DATA, "brand": "Dairy"}
+    first = client.post("/products", headers=admin, json=data)
+    assert first.status_code == 201
+    variant = client.post("/products", headers=admin, json={**data, field: "3.01"})
+    assert variant.status_code == 201
+    assert variant.json()["id"] != first.json()["id"]
+    url = f"/products/{variant.json()['id']}"
+    conflict = client.patch(url, headers=admin, json={field: DATA[field]})
+    assert conflict.status_code == 409
+    assert client.get(url).json() == variant.json()
+
+
+def test_shared_name_and_brand_search(
+    client: TestClient, admin: dict[str, str]
+) -> None:
+    data = {**DATA, "name": "Молоко 3,2%"}
+    brands = ["Простоквашино", "Домик в деревне"]
+    ids: list[int] = []
+    for brand in brands:
+        response = client.post(
+            "/products", headers=admin, json={**data, "brand": brand}
+        )
+        assert response.status_code == 201
+        ids.append(response.json()["id"])
+
+    for offset, product_id in enumerate(ids):
+        page = client.get(
+            "/products", params={"search": "молоко", "offset": offset, "limit": 1}
+        )
+        assert [p["id"] for p in page.json()] == [product_id]
+    result = client.get("/products", params={"search": " В   ДЕРЕВ "})
+    assert [p["id"] for p in result.json()] == [ids[1]]
+    duplicate = client.post(
+        "/products",
+        headers=admin,
+        json={
+            **data,
+            "name": " МОЛОКО  3,2%",
+            "brand": " домик\tв  ДЕРЕВНЕ ",
+            "protein": "3.00",
+        },
+    )
+    assert duplicate.status_code == 409
+    url = f"/products/{ids[0]}"
+    assert (
+        client.patch(url, headers=admin, json={"brand": "домик в деревне"}).status_code
+        == 409
+    )
+    assert client.get(url).json()["brand"] == brands[0]
+    updated = client.patch(
+        url, headers=admin, json={"brand": " Домик   в деревне ", "fat": "3.2"}
+    )
+    assert updated.status_code == 200
+    assert updated.json()["brand"] == brands[1]
+
+
+def test_blank_brand_is_missing(client: TestClient, admin: dict[str, str]) -> None:
+    created = client.post("/products", headers=admin, json={**DATA, "brand": "\t  "})
+    assert created.status_code == 201
+    assert created.json()["brand"] is None
+    assert client.post("/products", headers=admin, json=DATA).status_code == 409
+    variant = client.post("/products", headers=admin, json={**DATA, "brand": "Dairy"})
+    assert variant.status_code == 201
+    url = f"/products/{variant.json()['id']}"
+    assert client.patch(url, headers=admin, json={"brand": None}).status_code == 409
+    assert client.get(url).json() == variant.json()
+
+
+def test_literal_brand_search(client: TestClient, admin: dict[str, str]) -> None:
+    for brand in ("A%_/B", "Axx/B", "A%x/B"):
+        response = client.post(
+            "/products", headers=admin, json={**DATA, "brand": brand}
+        )
+        assert response.status_code == 201
+    for query in ("%", "_", "%_/"):
+        result = client.get("/products", params={"search": query})
+        expected = ["A%_/B", "A%x/B"] if query == "%" else ["A%_/B"]
+        assert [p["brand"] for p in result.json()] == expected

@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,7 +17,7 @@ from macrotrack.schemas.product import (
 )
 
 
-class ProductNameConflictError(Exception):
+class DuplicateProductError(Exception):
     pass
 
 
@@ -39,8 +39,10 @@ def _transaction(session: Session) -> Iterator[None]:
         constraint_name = getattr(
             getattr(exc.orig, "diag", None), "constraint_name", None
         )
-        if constraint_name == "uq_products_name_lower":
-            raise ProductNameConflictError("Product name already exists") from exc
+        if constraint_name == "uq_products_identity":
+            raise DuplicateProductError(
+                "A product with the same name, brand and nutritional values already exists"
+            ) from exc
         if constraint_name == "fk_recipe_product":
             raise ProductInUseError("Product is used in recipes") from exc
         if constraint_name == "food_entries_product_id_fkey":
@@ -72,7 +74,12 @@ def list_products(
         if not isinstance(normalized, str) or not normalized or len(search) > 200:
             raise InvalidProductSearchError("Invalid product search")
         search = normalized
-        statement = statement.where(Product.name.icontains(search, autoescape=True))
+        statement = statement.where(
+            or_(
+                Product.name.icontains(search, autoescape=True),
+                Product.brand.icontains(search, autoescape=True),
+            )
+        )
     statement = (
         statement.order_by(func.lower(Product.name), Product.id)
         .limit(limit)

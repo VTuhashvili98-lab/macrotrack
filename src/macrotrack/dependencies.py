@@ -1,7 +1,6 @@
 from typing import Annotated
 
 from fastapi import Depends, Path, Response
-from sqlalchemy.orm import Session
 
 from macrotrack.auth import (
     get_current_user,
@@ -14,14 +13,13 @@ from macrotrack.auth import (
     require_registration_rate_limit,
 )
 from macrotrack.config import MAX_INT32
-from macrotrack.database import get_session
+from macrotrack.database import DatabaseSession as DatabaseSession
 from macrotrack.models.user import User
 
 PathId = Annotated[int, Path(ge=1, le=MAX_INT32)]
 
 # Dependencies whose return values are used by endpoints.
 CurrentUser = Annotated[User, Depends(get_current_user)]
-DatabaseSession = Annotated[Session, Depends(get_session)]
 RefreshTokenCookie = Annotated[str, Depends(get_refresh_token_from_cookie)]
 OptionalRefreshTokenCookie = Annotated[
     str | None, Depends(get_optional_refresh_token_from_cookie)
