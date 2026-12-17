@@ -1,0 +1,74 @@
+name: Load test
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "benchmarks/**"
+      - "tests/test_load_testing.py"
+      - "compose.load.yaml"
+      - ".github/workflows/load-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: macrotrack_load
+          POSTGRES_PASSWORD: macrotrack_load_only_password
+          POSTGRES_DB: macrotrack_load
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U macrotrack_load -d macrotrack_load"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+      redis:
+        image: redis:8
+        ports:
+          - 56379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+      - name: Install Python
+        run: uv python install 3.14
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Benchmark the isolated stack
+        run: uv run --locked python -m benchmarks.load_test --levels 10,50,100,250,500 --seconds 10
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f load-results/report.md ]; then
+            cat load-results/report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macrotrack-load-results
+          path: load-results/
+          if-no-files-found: warn
+          retention-days: 7

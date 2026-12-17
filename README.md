@@ -1303,6 +1303,15 @@ packages, database/Redis container images, or GitHub Actions internals. Those
 components need separate review/scanning before production deployment. Update
 the pinned uv version deliberately and revalidate the audit command when updating.
 
+## Load Testing
+
+Run realistic concurrent HTTP user journeys on a disposable PostgreSQL/Redis
+stack, with no access to the ordinary application database. The benchmark
+reports throughput, latency percentiles, failures and sampled API CPU/memory
+for 10, 50, 100, 250 and 500 virtual users. See the
+[load-testing guide](docs/load-testing.md) for commands, isolation guarantees,
+report interpretation and the dedicated GitHub Actions workflow.
+
 ## Development Workflow
 
 The project follows a feature-branch development approach.

@@ -1,0 +1,216 @@
+import argparse
+import asyncio
+from unittest.mock import Mock
+
+import httpx
+import psycopg
+import pytest
+
+from benchmarks import load_test
+from benchmarks.load_test import (
+    DB_NAME,
+    DB_PORT,
+    REDIS_PORT,
+    SetupError,
+    benchmark_environment,
+    ensure_fresh_services,
+    json_field,
+    observed_request,
+    parse_levels,
+    parse_options,
+    require_request,
+)
+from benchmarks.reporting import (
+    Observation,
+    ProcessSample,
+    markdown_report,
+    stage_report,
+    summarize,
+)
+
+
+def test_levels_are_bounded_and_increasing() -> None:
+    assert parse_levels("10,50,100,250,500") == (10, 50, 100, 250, 500)
+
+
+@pytest.mark.parametrize(
+    "levels", ["", "0", "501", "10,10", "50,10", "a", "1,2,3,4,5,6,7,8,9,10,11"]
+)
+def test_invalid_levels(levels: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError):
+        parse_levels(levels)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--seconds", "nan"],
+        ["--seconds", "121"],
+        ["--think-time", "0"],
+        ["--think-time", "inf"],
+    ],
+)
+def test_invalid_benchmark_duration_or_pacing(args: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        parse_options(args)
+
+
+def test_benchmark_environment_overrides_production_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("POSTGRES_DB", "macrotrack")
+    monkeypatch.setenv("postgres_db", "macrotrack")
+    monkeypatch.setenv("POSTGRES_PORT", "5432")
+    monkeypatch.setenv("REDIS_PORT", "6379")
+    monkeypatch.setenv("JWT_SECRET_KEY", "production-key")
+    monkeypatch.setenv("PGSERVICE", "production")
+    monkeypatch.setenv("HTTP_PROXY", "http://example.invalid")
+    env = benchmark_environment()
+    assert env["POSTGRES_DB"] == DB_NAME
+    assert env["POSTGRES_PORT"] == str(DB_PORT)
+    assert env["REDIS_PORT"] == str(REDIS_PORT)
+    assert env["POSTGRES_HOST"] == env["REDIS_HOST"] == "127.0.0.1"
+    assert "postgres_db" not in env
+    assert "PGSERVICE" not in env
+    assert "HTTP_PROXY" not in env
+    assert env["JWT_SECRET_KEY"] != "production-key"
+    assert env["JWT_SECRET_KEY"] != env["ADMIN_API_KEY"]
+    assert env["REFRESH_COOKIE_SECURE"] == "false"
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        (DB_NAME, DB_NAME, True),
+        ("macrotrack", DB_NAME, False),
+        (DB_NAME, "postgres", False),
+    ],
+)
+def test_nonempty_or_unexpected_database_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, result: tuple[str, str, bool]
+) -> None:
+    connection = Mock()
+    connection.__enter__ = Mock(return_value=connection)
+    connection.__exit__ = Mock(return_value=False)
+    connection.execute.return_value.fetchone.return_value = result
+    monkeypatch.setattr(psycopg, "connect", Mock(return_value=connection))
+    redis = Mock()
+    monkeypatch.setattr(load_test, "Redis", redis)
+    with pytest.raises(SetupError, match="Refusing"):
+        ensure_fresh_services()
+    redis.assert_not_called()
+
+
+@pytest.mark.parametrize("dbsize", [0, 1])
+def test_only_empty_redis_is_allowed(
+    monkeypatch: pytest.MonkeyPatch, dbsize: int
+) -> None:
+    connection = Mock()
+    connection.__enter__ = Mock(return_value=connection)
+    connection.__exit__ = Mock(return_value=False)
+    connection.execute.return_value.fetchone.return_value = (DB_NAME, DB_NAME, False)
+    monkeypatch.setattr(psycopg, "connect", Mock(return_value=connection))
+    redis = Mock()
+    redis.__enter__ = Mock(return_value=redis)
+    redis.__exit__ = Mock(return_value=False)
+    redis.dbsize.return_value = dbsize
+    monkeypatch.setattr(load_test, "Redis", Mock(return_value=redis))
+    if dbsize:
+        with pytest.raises(SetupError, match="nonempty load Redis"):
+            ensure_fresh_services()
+    else:
+        ensure_fresh_services()
+
+
+def test_stage_statistics_include_failed_requests_and_empty_percentiles() -> None:
+    observations = [
+        Observation("GET /products", 10.0, "200", True),
+        Observation("GET /products", 100.0, "503", False),
+        Observation("POST /food-entries", 20.0, "201", True),
+        Observation("GET /products", 1000.0, "transport_error", False),
+    ]
+    report = stage_report(
+        10, 2.0, observations, [ProcessSample(70, 40), ProcessSample(110, 45)]
+    )
+    assert report.total.requests == 4
+    assert report.total.failures == 2
+    assert report.total.rps == 2
+    assert report.total.error_rate_percent == 50
+    assert report.total.p50_ms == 20
+    assert report.total.p95_ms == report.total.p99_ms == 1000
+    assert report.total.statuses == {"200": 1, "201": 1, "503": 1, "transport_error": 1}
+    assert report.endpoints["GET /products"].requests == 3
+    assert report.cpu_peak_percent == 110
+    assert report.rss_peak_mib == 45
+    empty = summarize([], 2)
+    assert empty.rps == empty.error_rate_percent == 0
+    assert empty.p99_ms is None
+    assert "| 10 |" in markdown_report(empty, [report])
+
+
+@pytest.mark.parametrize(
+    ("status", "data", "expected", "success"),
+    [
+        (201, {"id": 1}, "201", True),
+        (201, {"id": True}, "invalid_response", False),
+        (201, {"token": "not-an-id"}, "invalid_response", False),
+        (429, {"detail": "redacted"}, "429", False),
+        (503, {}, "503", False),
+    ],
+)
+def test_request_records_status_and_validates_required_field(
+    status: int, data: dict[str, object], expected: str, success: bool
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json=data)
+
+    async def run() -> None:
+        observations: list[Observation] = []
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), base_url="http://test"
+        ) as client:
+            response = await observed_request(
+                client, observations, "POST", "/food-entries", expected=201, field="id"
+            )
+        assert (response is not None) is success
+        assert len(observations) == 1
+        assert observations[0].status == expected
+        assert observations[0].success is success
+        assert observations[0].duration_ms >= 0
+
+    asyncio.run(run())
+
+
+def test_transport_failure_is_recorded_without_raw_error_message() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("private detail", request=request)
+
+    async def run() -> None:
+        observations: list[Observation] = []
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), base_url="http://test"
+        ) as client:
+            assert (
+                await observed_request(client, observations, "GET", "/products") is None
+            )
+            with pytest.raises(SetupError, match="transport_error") as exc:
+                await require_request(
+                    client, observations, "POST", "/users", expected=201
+                )
+            assert "private detail" not in str(exc.value)
+        assert len(observations) == 2
+        assert all(
+            not observation.success and observation.status == "transport_error"
+            for observation in observations
+        )
+
+    asyncio.run(run())
+
+
+def test_json_field_rejects_invalid_json_and_empty_tokens() -> None:
+    assert json_field(httpx.Response(200, content=b"bad"), "id") is None
+    assert (
+        json_field(httpx.Response(200, json={"access_token": ""}), "access_token")
+        is None
+    )
+    assert json_field(httpx.Response(200, json={"id": -1}), "id") is None

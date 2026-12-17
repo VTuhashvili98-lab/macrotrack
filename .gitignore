@@ -11,3 +11,6 @@ wheels/
 .env
 
 .idea
+
+# Local benchmark reports and server logs
+load-results/
