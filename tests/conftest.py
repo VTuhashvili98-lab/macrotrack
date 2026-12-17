@@ -15,6 +15,7 @@ def auth_test_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     # Use deterministic auth defaults regardless of local deployment settings.
     monkeypatch.setenv("ACCESS_TOKEN_EXPIRE_MINUTES", "15")
     monkeypatch.setenv("REFRESH_TOKEN_EXPIRE_DAYS", "30")
+    monkeypatch.setenv("AUTH_SESSION_EXPIRE_DAYS", "90")
     monkeypatch.setenv("REFRESH_COOKIE_SECURE", "true")
     monkeypatch.setenv("LOGIN_RATE_LIMIT", "5")
     monkeypatch.setenv("LOGIN_RATE_WINDOW_SECONDS", "60")

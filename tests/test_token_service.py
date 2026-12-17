@@ -5,10 +5,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from macrotrack.config import get_auth_settings
-from macrotrack.models.token import RefreshToken
+from macrotrack.models.token import AuthSession, RefreshToken
 from macrotrack.models.user import User
 from macrotrack.schemas.user import UserCreate
-from macrotrack.services.tokens import issue_refresh_token, revoke_refresh_token
+from macrotrack.services.tokens import (
+    issue_refresh_token,
+    revoke_refresh_token,
+    rotate_refresh_token,
+)
 from macrotrack.services.users import register_user
 from macrotrack.tokens import generate_refresh_token, hash_refresh_token
 
@@ -214,3 +218,53 @@ def test_revoke_refresh_token_without_commit(
     record = db_session.scalar(stmt)
     assert record is not None
     assert record.revoked_at is None
+
+
+def test_replay_revokes_only_its_family(
+    db_session: Session, registered_user: User
+) -> None:
+    first = issue_refresh_token(db_session, registered_user.id)
+    other = issue_refresh_token(db_session, registered_user.id)
+    rotated = rotate_refresh_token(db_session, first)
+    assert rotated is not None
+    latest = rotate_refresh_token(db_session, rotated.refresh_token)
+    assert latest is not None
+    old = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(first))
+    )
+    assert old is not None
+    family = db_session.get(AuthSession, old.session_id)
+    assert family is not None
+    assert family.expires_at - family.created_at == timedelta(days=90)
+    # Replay evidence survives the token's own expiration.
+    old.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    assert rotate_refresh_token(db_session, first) is None
+    assert family.revoked_at is not None
+    assert rotate_refresh_token(db_session, latest.refresh_token) is None
+    assert rotate_refresh_token(db_session, other) is not None
+
+
+def test_configured_absolute_session_expiry(
+    db_session: Session, registered_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AUTH_SESSION_EXPIRE_DAYS", "1")
+    get_auth_settings.cache_clear()
+    token = issue_refresh_token(db_session, registered_user.id)
+    record = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(token))
+    )
+    assert record is not None
+    family = db_session.get(AuthSession, record.session_id)
+    assert family is not None
+    assert family.expires_at - family.created_at == timedelta(days=1)
+    assert record.expires_at == family.expires_at
+
+
+def test_logout_with_rotated_token_revokes_successor(
+    db_session: Session, registered_user: User
+) -> None:
+    token = issue_refresh_token(db_session, registered_user.id)
+    rotated = rotate_refresh_token(db_session, token)
+    assert rotated is not None
+    revoke_refresh_token(db_session, token)
+    assert rotate_refresh_token(db_session, rotated.refresh_token) is None

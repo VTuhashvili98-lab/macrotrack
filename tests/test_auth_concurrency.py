@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from macrotrack.database import get_session
 from macrotrack.main import app
-from macrotrack.models.token import RefreshToken
+from macrotrack.models.token import AuthSession, RefreshToken
 from macrotrack.models.user import User
 from macrotrack.schemas.user import UserCreate
 from macrotrack.services.tokens import issue_refresh_token, revoke_refresh_token
@@ -71,6 +71,7 @@ def test_concurrent_refresh_requests(
 ) -> None:
     user_id, token = concurrent_db
     pids: Queue[int] = Queue()
+    monkeypatch.setattr("macrotrack.auth.increment_counter", lambda key, seconds: 1)
 
     def independent_session() -> Iterator[Session]:
         with independent_session_factory() as session:
@@ -139,14 +140,18 @@ def test_concurrent_refresh_requests(
         )
         assert old.revoked_at is not None
         active = [record for record in records if record.revoked_at is None]
-        if revoke_first:
-            assert not active
-        else:
-            assert len(active) == 1
+        assert not active
+        family = session.get(AuthSession, old.session_id)
+        assert family is not None and family.revoked_at is not None
+        if not revoke_first:
             _, access_token, refresh_token = next(
                 result for result in results if result[0] == 200
             )
             assert access_token is not None
             assert refresh_token is not None
             assert decode_access_token(access_token) == user_id
-            assert active[0].token_hash == hash_refresh_token(refresh_token)
+            assert any(
+                record.token_hash == hash_refresh_token(refresh_token)
+                and record.revoked_at is not None
+                for record in records
+            )

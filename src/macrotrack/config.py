@@ -67,6 +67,7 @@ class AuthSettings(_Settings):
     admin_api_key: SecretStr
     access_token_expire_minutes: int = Field(default=15, ge=1, le=525_600)
     refresh_token_expire_days: int = Field(default=30, ge=1, le=3650)
+    auth_session_expire_days: int = Field(default=90, ge=1, le=3650)
     refresh_cookie_secure: bool = True
     login_rate_limit: int = Field(default=5, ge=1, le=MAX_INT32)
     login_rate_window_seconds: int = Field(default=60, ge=1, le=MAX_INT32)

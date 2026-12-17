@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
 from macrotrack.config import JWT_ALGORITHM, get_auth_settings
-from macrotrack.models.token import RefreshToken
+from macrotrack.models.token import AuthSession, RefreshToken
 from macrotrack.models.user import User
 from macrotrack.tokens import (
     create_access_token,
@@ -462,6 +462,7 @@ def test_refresh_success(
     assert old_record is not None
     assert old_record.revoked_at is not None
     assert new_record is not None
+    assert new_record.session_id == old_record.session_id
     assert new_record.user_id == registered_user_id
     assert new_record.revoked_at is None
     assert new_record.expires_at - new_record.created_at == timedelta(days=30)
@@ -483,6 +484,7 @@ def test_refresh_rejects_reused_token(
     assert replay.status_code == 401
     assert "Set-Cookie" not in replay.headers
     assert client.cookies["refresh_token"] == new_token
+    assert client.post("/auth/refresh", headers=CSRF_HEADERS).status_code == 401
 
 
 def test_refresh_rejects_expired_token(
@@ -704,3 +706,41 @@ def test_login_rejects_extra_fields(client: TestClient) -> None:
     assert response.json()["detail"][0]["loc"] == ["body", "unknown"]
     assert "Set-Cookie" not in response.headers
     assert "12345678" not in response.text
+
+
+def test_refresh_is_capped_by_absolute_session_expiry(
+    client: TestClient, db_session: Session, logged_in: str
+) -> None:
+    record = db_session.scalar(
+        select(RefreshToken).where(
+            RefreshToken.token_hash == hash_refresh_token(logged_in)
+        )
+    )
+    assert record is not None
+    family = db_session.get(AuthSession, record.session_id)
+    assert family is not None
+    cutoff = datetime.now(timezone.utc) + timedelta(minutes=2)
+    family.expires_at = cutoff
+    db_session.commit()
+
+    response = client.post("/auth/refresh", headers=CSRF_HEADERS)
+    assert response.status_code == 200
+    successor = db_session.scalar(
+        select(RefreshToken).where(
+            RefreshToken.token_hash
+            == hash_refresh_token(response.cookies["refresh_token"])
+        )
+    )
+    assert successor is not None
+    assert successor.expires_at == cutoff
+    claims = jwt.decode(
+        response.json()["access_token"],
+        get_auth_settings().jwt_secret_key.get_secret_value(),
+        algorithms=[JWT_ALGORITHM],
+    )
+    assert claims["exp"] == int(cutoff.timestamp())
+    assert "Max-Age=" in response.headers["Set-Cookie"]
+
+    family.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db_session.commit()
+    assert client.post("/auth/refresh", headers=CSRF_HEADERS).status_code == 401
