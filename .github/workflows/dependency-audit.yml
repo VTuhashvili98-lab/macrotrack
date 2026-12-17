@@ -31,7 +31,7 @@ jobs:
 
       # The audit command is still experimental. Pin the tested CLI version.
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.15"
           enable-cache: false
