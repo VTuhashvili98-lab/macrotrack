@@ -20,11 +20,10 @@ database_url = URL.create(
     query={"options": "-c timezone=UTC"},  # Return consistent timestamptz values.
 )
 
-# Keep SQLAlchemy's existing QueuePool budget explicit, per worker.
-POOL_SIZE: Final = 5
-MAX_OVERFLOW: Final = 10
-SESSION_CAPACITY: Final = POOL_SIZE + MAX_OVERFLOW
-engine = create_engine(database_url, pool_size=POOL_SIZE, max_overflow=MAX_OVERFLOW)
+# Preserve the former 5 + 10 maximum per worker. Reuse all connections
+# lazily opened under sustained load instead of reconnecting on each burst.
+SESSION_CAPACITY: Final = 15
+engine = create_engine(database_url, pool_size=SESSION_CAPACITY, max_overflow=0)
 
 
 def create_session_factory(bind: Engine | Connection) -> sessionmaker[Session]:

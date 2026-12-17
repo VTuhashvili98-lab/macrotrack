@@ -135,10 +135,17 @@ returned. These are diagnostic counts, separate from the timed HTTP run.
 
 Use the **same** `DatabaseSession` alias throughout the dependency graph.
 FastAPI limits that single dependency to 15 concurrent sessions per worker
-and event loop (5 persistent connections plus 10 overflow). Further requests
+and event loop. Further requests
 wait asynchronously before entering the synchronous session generator.
 The slot stays reserved through session close. Function scope releases the
 connection before network delivery. Streaming bodies and background jobs
 must not use a closed request session. Health and metrics need no session.
-Account for each worker and independent clients when budgeting PostgreSQL
-connections. Queueing can still increase latency under sustained overload.
+The previous pool kept 5 connections and allowed 10 overflow connections.
+With admission bounded at 15, simultaneous returns repeatedly discarded
+overflow connections. In a three-second diagnostic with 50 concurrent
+readers after a 10-reader warmup, the bounded version opened 661 physical
+connections. Reusing all 15 slots reduced that count to 5 additional opens.
+The maximum remains 15. Connections open lazily, but a busy worker can now
+retain 15 idle connections. Budget for this across workers, background jobs
+and independent clients. Queueing can still increase latency under sustained
+overload.

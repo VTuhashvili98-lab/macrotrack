@@ -21,8 +21,8 @@ def request_pool(
     # Exercise the real dependency, without sharing the per-test SAVEPOINT.
     engine = create_engine(
         test_engine.url,
-        pool_size=database.POOL_SIZE,
-        max_overflow=database.MAX_OVERFLOW,
+        pool_size=database.SESSION_CAPACITY,
+        max_overflow=0,
         pool_timeout=1,
     )
     monkeypatch.setattr(
@@ -107,6 +107,7 @@ def test_auth_shares_capacity_and_liveness_bypasses_it(request_pool: QueuePool) 
                 release.set()
 
     asyncio.run(run())
+    assert request_pool.checkedin() == database.SESSION_CAPACITY
 
 
 def test_session_returned_before_body_and_after_exception(
