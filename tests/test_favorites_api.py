@@ -119,3 +119,23 @@ def test_favorite_cascades(
     assert db_session.scalar(count) == 1
     db_session.execute(delete(Product).where(Product.id == products[0]))
     assert db_session.scalar(count) == 0
+
+
+def test_favorite_brand_search_is_personal(
+    client: TestClient, db_session: Session, favorites: tuple[list[int], list[int]]
+) -> None:
+    users, products = favorites
+    for index, user_id in enumerate(users):
+        product = db_session.get(Product, products[index])
+        assert product is not None
+        product.brand = "Example Dairy"
+        db_session.commit()
+        assert (
+            client.put(f"/favorites/{product.id}", headers=auth(user_id)).status_code
+            == 204
+        )
+    result = client.get(
+        "/favorites", headers=auth(users[0]), params={"search": "dAiRy"}
+    )
+    assert result.status_code == 200
+    assert [p["id"] for p in result.json()] == [products[0]]
