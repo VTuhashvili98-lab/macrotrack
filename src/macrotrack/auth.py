@@ -7,7 +7,6 @@ from typing import Annotated, Literal
 from fastapi import Cookie, Depends, Header, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.exceptions import RedisError
-from sqlalchemy.orm import Session
 
 from macrotrack.config import (
     REFRESH_COOKIE_HTTPONLY,
@@ -16,7 +15,7 @@ from macrotrack.config import (
     REFRESH_COOKIE_SAMESITE,
     get_auth_settings,
 )
-from macrotrack.database import get_session
+from macrotrack.database import DatabaseSession
 from macrotrack.models.user import User
 from macrotrack.services.rate_limit import increment_counter
 from macrotrack.tokens import decode_access_token
@@ -44,7 +43,7 @@ def get_current_user(
         HTTPAuthorizationCredentials | None,
         Depends(bearer_scheme),
     ],
-    session: Annotated[Session, Depends(get_session)],
+    session: DatabaseSession,
 ) -> User:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

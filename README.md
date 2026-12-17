@@ -40,14 +40,14 @@ databases, database migrations, automated testing, and continuous integration.
 **Product Catalog**
 
 - Create products with nutritional information.
-- Retrieve products with bounded pagination, stable sorting, and name search.
+- Retrieve products with bounded pagination, stable sorting, and search by name or brand.
 - Retrieve an individual product by ID.
 - Partially update an existing product.
 - Delete products.
 - Save products in a personal favorites list with search and pagination.
 - Store nutritional values per 100 grams.
 - Support an optional product brand.
-- Normalize product names and enforce case-insensitive uniqueness in PostgreSQL.
+- Allow shared product names and reject duplicate catalog entries in PostgreSQL.
 - Validate nutritional values and product identifiers.
 
 **User Registration**
@@ -498,7 +498,7 @@ Each product contains the following fields:
 | Field      | Type           | Description                      |
 |------------|----------------|----------------------------------|
 | `id`       | Integer        | Unique product identifier        |
-| `name`     | String         | Case-insensitive unique name     |
+| `name`     | String         | Display name, may be shared      |
 | `brand`    | String or null | Optional brand                   |
 | `calories` | Decimal        | Kilocalories per 100 g           |
 | `protein`  | Decimal        | Protein in grams per 100 g       |
@@ -506,9 +506,19 @@ Each product contains the following fields:
 | `carbs`    | Decimal        | Carbohydrates in grams per 100 g |
 
 All nutritional values must be non-negative, at most 999999.99, and have at most two decimal places.
-POST and PATCH reject unknown fields. Product names are normalized by trimming and collapsing whitespace,
-while preserving capitalization. Blank names and NUL characters in names, brands, and search are rejected. PATCH requires at least one field and permits explicit null only for brand.
-Duplicate names (regardless of case) and deletion of referenced products return 409 Conflict.
+POST and PATCH reject unknown fields. Names and brands preserve capitalization, with leading and
+trailing whitespace removed and internal whitespace collapsed to single spaces. A blank brand is stored
+as null. Blank names and NUL characters in names, brands and search are rejected.
+PATCH requires at least one field and permits explicit null only for brand.
+
+PostgreSQL rejects a duplicate when the name, brand and all four nutritional values per 100 g
+match an existing product. Name and brand comparisons ignore case. Two missing brands compare equal,
+and decimal formatting makes no difference (e.g. 3 and 3.00). POST and PATCH return 409 Conflict for
+duplicates. Deleting a product referenced by a recipe or diary entry also returns 409.
+
+For example, two products named `Молоко 3,2%` can have different brands such as `Простоквашино`
+and `Домик в деревне`. The same brand can also have variants with different nutritional values.
+Use the product ID when selecting a result for recipes, favorites or the diary.
 
 ### Example: Create a Product
 
@@ -547,7 +557,7 @@ GET /products?search=oat&limit=20&offset=0
 
 | Parameter | Description |
 |---|---|
-| `search` | Optional case-insensitive literal substring of the name, 1–200 characters, not blank |
+| `search` | Optional case-insensitive literal substring of the name or brand, 1–200 characters, not blank |
 | `limit` | Page size, 1–100; default 100 |
 | `offset` | Matching rows to skip, 0–2147483647; default 0 |
 
@@ -555,9 +565,14 @@ Results are sorted by lower(name), then id, and returned as a JSON array. Search
 Percent, underscore, and slash in search are literal characters, not SQL wildcards. Offset pagination can shift
 when products change between requests. Invalid query parameters return 422.
 
-The product-name migration processes existing names in bounded batches, updating only changed names, and aborts transactionally if blank names or
-case-insensitive duplicates exist. Resolve those conflicts manually before retrying; no products are deleted.
-Downgrading restores the old uniqueness constraint but does not restore original whitespace.
+For example, `GET /products?search=деревне` finds products by the brand `Домик в деревне`.
+A product matching both fields appears once. Favorites use the same search rules.
+
+Apply Alembic revision `c47d5b26af31` before using the updated API. It normalizes existing brand
+whitespace and replaces the name-only unique index. Product IDs and references stay intact.
+Downgrading requires unique names ignoring case. If several products share a name, PostgreSQL
+aborts the downgrade without deleting or merging rows. Resolve the naming conflicts before retrying.
+Downgrading does not restore original brand whitespace.
 
 **Example response**
 
@@ -1188,7 +1203,7 @@ session, use an explicit refresh or a fresh session when inspecting already load
 
 Diary tests also cover owner isolation, invalid portions and periods, product replacement, moving entries
 between days, decimal aggregation, empty summaries, DST transitions, pagination, and concurrent partial updates
-with independent PostgreSQL sessions. Product tests cover CRUD, administrator authorization, name normalization, case-insensitive conflicts,
+with independent PostgreSQL sessions. Product tests cover CRUD, administrator authorization, name and brand normalization, duplicate detection,
 referenced-product deletion, validation, pagination, and literal substring search.
 
 Nutrition goal tests cover database constraints, schema validation, atomic upsert, ownership, deletion,
@@ -1372,7 +1387,7 @@ This approach helps keep the main branch organized and makes changes easier to r
 **Phase 4 — Future Improvements**
 
 - [ ] Product submission and administrator approval
-- [x] Product name search and pagination
+- [x] Product name and brand search and pagination
 - [x] Transaction-based database test isolation
 - [x] Centralized, validated application configuration and `.env.example`
 - [x] Shared database session factory for application and test sessions

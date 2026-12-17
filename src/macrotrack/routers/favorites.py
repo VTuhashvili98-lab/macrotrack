@@ -17,7 +17,14 @@ def list_favorites(
     session: DatabaseSession,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
     offset: Annotated[int, Query(ge=0, le=MAX_PAGE_OFFSET)] = 0,
-    search: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
+    search: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=200,
+            description="Case-insensitive literal substring of the product name or brand.",
+        ),
+    ] = None,
 ) -> list[ProductRead]:
     try:
         return list_products(
