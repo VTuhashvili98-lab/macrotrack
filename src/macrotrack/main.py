@@ -4,7 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from macrotrack.config import get_auth_settings
+from macrotrack.config import get_auth_settings, get_health_settings
 from macrotrack.routers import (
     auth,
     favorites,
@@ -18,8 +18,9 @@ from macrotrack.routers import (
 )
 from macrotrack.services.food_entries import InvalidPeriodError
 
-# Fail at startup when required authentication settings are invalid.
+# Fail at startup when authentication or health probe settings are invalid.
 get_auth_settings()
+get_health_settings()
 
 app = FastAPI()
 app.include_router(favorites.router)

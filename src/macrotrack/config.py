@@ -62,6 +62,10 @@ class RedisSettings(_Settings):
     redis_socket_timeout: Timeout = 1.0
 
 
+class HealthSettings(_Settings):
+    health_check_timeout_seconds: Timeout = Field(default=2.0, le=30)
+
+
 class CleanupSettings(_Settings):
     auth_session_retention_days: int = Field(default=7, ge=0, le=3650)
     auth_cleanup_batch_size: int = Field(default=1000, ge=1, le=10_000)
@@ -123,6 +127,11 @@ def get_database_settings() -> DatabaseSettings:
 @lru_cache
 def get_redis_settings() -> RedisSettings:
     return RedisSettings()
+
+
+@lru_cache
+def get_health_settings() -> HealthSettings:
+    return HealthSettings()
 
 
 @lru_cache
