@@ -23,7 +23,14 @@ ProductName = Annotated[
 ]
 
 
-ProductBrand = Annotated[str, Field(max_length=100), BeforeValidator(_reject_nul)]
+def _normalize_brand(value: object) -> object:
+    normalized = normalize_product_text(value)
+    return None if normalized == "" else normalized
+
+
+ProductBrand = Annotated[
+    Annotated[str, Field(max_length=100)] | None, BeforeValidator(_normalize_brand)
+]
 
 
 ProductNutrient = Annotated[Decimal, Field(ge=0, max_digits=8, decimal_places=2)]
@@ -33,7 +40,7 @@ class ProductCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: ProductName
-    brand: ProductBrand | None = None
+    brand: ProductBrand = None
 
     calories: ProductNutrient
     protein: ProductNutrient
@@ -72,7 +79,7 @@ class ProductUpdate(BaseModel):
     )
 
     name: ProductName | SkipJsonSchema[None] = None
-    brand: ProductBrand | None = None
+    brand: ProductBrand = None
 
     calories: ProductNutrient | SkipJsonSchema[None] = None
     protein: ProductNutrient | SkipJsonSchema[None] = None

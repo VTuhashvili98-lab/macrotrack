@@ -7,9 +7,9 @@ from macrotrack.dependencies import DatabaseSession, PathId, admin_required
 from macrotrack.schemas.product import ProductCreate, ProductRead, ProductUpdate
 from macrotrack.services import products
 from macrotrack.services.products import (
+    DuplicateProductError,
     InvalidProductSearchError,
     ProductInUseError,
-    ProductNameConflictError,
 )
 
 router = APIRouter(prefix="/products", tags=["Products"])
@@ -27,7 +27,14 @@ def get_products(
     session: DatabaseSession,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
     offset: Annotated[int, Query(ge=0, le=MAX_PAGE_OFFSET)] = 0,
-    search: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
+    search: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=200,
+            description="Case-insensitive literal substring of the product name or brand.",
+        ),
+    ] = None,
 ) -> list[ProductRead]:
     try:
         return products.list_products(
@@ -57,7 +64,7 @@ def get_product(product_id: PathId, session: DatabaseSession) -> ProductRead:
 def create_product(data: ProductCreate, session: DatabaseSession) -> ProductRead:
     try:
         return products.create_product(session, data)
-    except ProductNameConflictError as exc:
+    except DuplicateProductError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
@@ -73,7 +80,7 @@ def update_product(
 ) -> ProductRead:
     try:
         product = products.update_product(session, product_id, data)
-    except ProductNameConflictError as exc:
+    except DuplicateProductError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
