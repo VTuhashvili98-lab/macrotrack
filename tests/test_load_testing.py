@@ -1,6 +1,8 @@
 import argparse
 import asyncio
-from unittest.mock import Mock
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import psycopg
@@ -214,3 +216,58 @@ def test_json_field_rejects_invalid_json_and_empty_tokens() -> None:
         is None
     )
     assert json_field(httpx.Response(200, json={"id": -1}), "id") is None
+
+
+@pytest.mark.parametrize(
+    ("failures", "strict", "success"),
+    [
+        ((0, 0, 0), True, True),
+        ((0, 1, 0), False, True),
+        ((0, 1, 0), True, False),
+        ((0, 0, 1), False, False),
+    ],
+)
+def test_recovery_reuses_first_level_and_preserves_results(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    failures: tuple[int, int, int],
+    strict: bool,
+    success: bool,
+) -> None:
+    args = ["--levels", "1,2", "--recovery", "--output-dir", str(tmp_path)]
+    if strict:
+        args.append("--fail-on-errors")
+    options = parse_options(args)
+    reports = [
+        stage_report(
+            count,
+            1,
+            [Observation("GET /products", 1, "500" if failed else "200", not failed)],
+            [],
+        )
+        for count, failed in zip((1, 2, 1), failures, strict=True)
+    ]
+    measure = AsyncMock(side_effect=reports)
+    metrics = AsyncMock()
+    monkeypatch.setattr(load_test, "wait_ready", AsyncMock())
+    monkeypatch.setattr(load_test, "seed", AsyncMock(return_value=1))
+    monkeypatch.setattr(load_test, "measure", measure)
+    monkeypatch.setattr(load_test, "save_server_metrics", metrics)
+    assert (
+        asyncio.run(
+            load_test.run_load("http://test", 1, {"ADMIN_API_KEY": "test"}, options)
+        )
+        is success
+    )
+    stages = [call.args[0] for call in measure.await_args_list]
+    assert [len(stage) for stage in stages] == [1, 2, 1]
+    assert stages[0][0] is stages[2][0]
+    assert [call.args[2].name for call in metrics.await_args_list] == [
+        "metrics-setup.txt",
+        "metrics-1.txt",
+        "metrics-2.txt",
+        "metrics-recovery.txt",
+    ]
+    assert "| 1 (recovery) |" in (tmp_path / "report.md").read_text()
+    data = json.loads((tmp_path / "report.json").read_text())
+    assert [stage["recovery"] for stage in data["stages"]] == [False, False, True]

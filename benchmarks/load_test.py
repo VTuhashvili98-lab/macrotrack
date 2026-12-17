@@ -11,7 +11,7 @@ import subprocess
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import AsyncExitStack, contextmanager, suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from math import isfinite
 from pathlib import Path
@@ -54,6 +54,7 @@ class Options:
     think_time: float
     output_dir: Path
     fail_on_errors: bool
+    recovery: bool
 
 
 @dataclass
@@ -88,13 +89,21 @@ def parse_options(argv: Sequence[str] | None = None) -> Options:
     parser.add_argument("--think-time", type=float, default=0.25)
     parser.add_argument("--output-dir", type=Path, default=Path("load-results"))
     parser.add_argument("--fail-on-errors", action="store_true")
+    parser.add_argument(
+        "--recovery", action="store_true", help="Repeat the first level after peak load"
+    )
     args = parser.parse_args(argv)
     if not isfinite(args.seconds) or not 1 <= args.seconds <= 120:
         parser.error("--seconds must be between 1 and 120")
     if not isfinite(args.think_time) or not 0.05 <= args.think_time <= 5:
         parser.error("--think-time must be between 0.05 and 5")
     return Options(
-        args.levels, args.seconds, args.think_time, args.output_dir, args.fail_on_errors
+        args.levels,
+        args.seconds,
+        args.think_time,
+        args.output_dir,
+        args.fail_on_errors,
+        args.recovery,
     )
 
 
@@ -585,13 +594,17 @@ async def run_load(
             f"Seeded {len(users)} users; {setup_stats.requests} setup requests.",
             flush=True,
         )
-        for level in options.levels:
+        levels = options.levels + (options.levels[:1] if options.recovery else ())
+        for index, level in enumerate(levels):
+            recovery = index == len(options.levels)
             report = await measure(
                 users[:level], options.seconds, options.think_time, product_id, day, pid
             )
+            if recovery:
+                report = replace(report, recovery=True)
             reports.append(report)
             print(
-                f"{level} users: {report.total.requests} requests, "
+                f"{'Recovery ' if recovery else ''}{level} users: {report.total.requests} requests, "
                 f"{report.total.rps} RPS, {report.total.failures} errors",
                 flush=True,
             )
@@ -625,13 +638,13 @@ async def run_load(
             await save_server_metrics(
                 base_url,
                 env["ADMIN_API_KEY"],
-                options.output_dir / f"metrics-{level}.txt",
+                options.output_dir / f"metrics-{'recovery' if recovery else level}.txt",
             )
-    # The smallest stage must work; higher-stage errors are capacity findings
-    # unless strict mode is requested.
+    # Both the initial load and the return to it must succeed.
     return (
         all(r.total.requests > 0 for r in reports)
         and reports[0].total.failures == 0
+        and (not options.recovery or reports[-1].total.failures == 0)
         and (not options.fail_on_errors or all(r.total.failures == 0 for r in reports))
     )
 

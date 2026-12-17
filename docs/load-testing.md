@@ -11,7 +11,7 @@ From the repository root on macOS or Linux, with uv and Docker running:
 
 ```bash
 docker compose -f compose.load.yaml up -d --wait
-uv run python -m benchmarks.load_test --levels 10,50,100,250,500 --seconds 10
+uv run python -m benchmarks.load_test --levels 10,50,100,250,500 --seconds 10 --recovery --fail-on-errors --output-dir "load-results/run-$(date +%Y%m%d-%H%M%S)"
 docker compose -f compose.load.yaml down -v
 ```
 
@@ -35,6 +35,12 @@ journeys by default (`--think-time` changes this). To repeat a run, remove the
 dedicated stack with the cleanup command above, start it again, and select
 a fresh output directory with `--output-dir load-results/run-2`. The runner
 refuses to overwrite prior output.
+
+With `--recovery`, the runner repeats the first level after the highest level,
+using the same API process, clients, data, pacing and duration. This extra
+stage has its own row, JSON `recovery` flag and `metrics-recovery.txt`. A
+failure in this stage fails the run even outside strict mode. The normal
+metrics request still runs between stages.
 
 ## Scenario
 
@@ -80,7 +86,7 @@ on multiple cores); RSS is sampled resident memory of the API process only,
 not PostgreSQL, Redis or the load generator.
 
 By default, setup and the first stage must succeed without errors, and all
-stages must issue requests. Later-stage errors are recorded as findings; use
+stages must issue requests. Higher-stage errors are recorded as findings; use
 `--fail-on-errors` to make any error fail a run. No arbitrary latency threshold
 is imposed yet: establish a repeatable baseline on representative infrastructure
 before choosing performance targets. Compare throughput, tail latency and errors
@@ -93,10 +99,46 @@ These results are a baseline, not a guarantee of production capacity.
 
 ## GitHub Actions
 
-The separate **Load test / benchmark** workflow runs when the benchmark files
-change in a PR, and can be started manually from the Actions tab after merging.
+The separate **Load test / benchmark** workflow runs when a PR changes the benchmark,
+the database concurrency tests or the shared session/auth dependency files, and can be started manually from the Actions tab after merging.
 It provisions fresh PostgreSQL and Redis services, applies migrations, runs
-the five-stage benchmark, posts the table in the job summary and uploads
+five stages and a recovery stage with `--fail-on-errors`, posts the table in the job summary and uploads
 the reports/logs as the `macrotrack-load-results` artifact (seven-day retention).
 It does not use repository secrets or require a developer laptop. The existing
 Ruff, mypy, Alembic, pytest and dependency-audit workflows remain independent.
+
+## Why database admission is limited
+
+In the [original run](https://github.com/VTuhashvili98-lab/macrotrack/actions/runs/50053848194),
+10 and 50 users had no errors. At 100 users, 100 of 116 requests failed
+(p95 10,037 ms). At 250 and 500 every request failed. Even the authenticated
+metrics request stopped responding. The server logged checkout timeouts
+inside SQLAlchemy's QueuePool during product search.
+
+A separate read-only diagnostic on `7d30cf2` sent 100 simultaneous ASGI
+requests to `GET /products` against local test PostgreSQL. The diagnostic
+shortened only its own pool timeout to 0.8 s to bound the reproduction.
+At 250 ms, all 40 AnyIO worker tokens were busy and 60 calls were waiting.
+SQLAlchemy checkout/checkin events showed 15 connections borrowed and zero
+returned. All 15 queries had completed. PostgreSQL showed all 15 sessions
+`idle in transaction` waiting on the client, with no lock wait. Search
+executes one bounded SELECT per request. A new index or an N+1 fix would
+not resolve this wait.
+
+A synchronous handler needs a worker to run response validation while a
+read transaction still owns a connection. Authentication can likewise
+read a user before the handler gets its worker. When every worker waits
+for checkout, existing requests cannot reach cleanup, despite FastAPI's
+separate limiter for generator exit. The diagnostic yielded 64 HTTP 500s
+before the fix and 100 HTTP 200s afterwards, with all 100 checkouts
+returned. These are diagnostic counts, separate from the timed HTTP run.
+
+Use the **same** `DatabaseSession` alias throughout the dependency graph.
+FastAPI limits that single dependency to 15 concurrent sessions per worker
+and event loop (5 persistent connections plus 10 overflow). Further requests
+wait asynchronously before entering the synchronous session generator.
+The slot stays reserved through session close. Function scope releases the
+connection before network delivery. Streaming bodies and background jobs
+must not use a closed request session. Health and metrics need no session.
+Account for each worker and independent clients when budgeting PostgreSQL
+connections. Queueing can still increase latency under sustained overload.

@@ -58,6 +58,7 @@ class StageReport:
     endpoints: dict[str, RequestStats]
     cpu_peak_percent: float | None
     rss_peak_mib: float | None
+    recovery: bool = False
 
 
 def stage_report(
@@ -99,8 +100,9 @@ def markdown_report(setup: RequestStats, reports: list[StageReport]) -> str:
     ]
     for report in reports:
         stats = report.total
+        label = f"{report.users} (recovery)" if report.recovery else str(report.users)
         lines.append(
-            f"| {report.users} | {report.elapsed_seconds:.2f} | {stats.requests} "
+            f"| {label} | {report.elapsed_seconds:.2f} | {stats.requests} "
             f"| {stats.rps:.2f} | {stats.failures} | {stats.error_rate_percent:.2f} "
             f"| {display(stats.p50_ms)} | {display(stats.p95_ms)} "
             f"| {display(stats.p99_ms)} | {display(report.cpu_peak_percent)} "
