@@ -91,6 +91,7 @@ databases, database migrations, automated testing, and continuous integration.
 - SHA-256 hashes of refresh tokens in PostgreSQL; CSRF protection for authentication requests.
 - Redis-backed per-IP rate limiting for registration, login and refresh.
 - Independent liveness and readiness endpoints, with PostgreSQL and Redis connectivity checks.
+- Structured JSON HTTP logs, request IDs, sanitized exception stack traces and administrator-only HTTP metrics.
 - Centralized validation error handling without raw input or exception context.
 - Successful user, diary, recipe, favorites, analytics and goal responses use `Cache-Control: no-store`. Handled HTTP and validation errors use the same policy.
 
@@ -303,7 +304,7 @@ After applying migrations, run `uv run --locked alembic check` against the upgra
 Run the FastAPI application:
 
 ```bash
-uv run --locked --env-file .env uvicorn macrotrack.main:app --reload
+uv run --locked --env-file .env uvicorn macrotrack.main:app --reload --no-access-log
 ```
 
 The API will be available at:
@@ -315,7 +316,9 @@ Interactive API documentation:
 - Swagger UI: http://127.0.0.1:8000/docs
 - ReDoc: http://127.0.0.1:8000/redoc
 
-The `--reload` option is intended for local development.
+The `--reload` option is intended for local development. Keep `--no-access-log` when
+running Uvicorn in production: MacroTrack already emits structured access logs
+without raw URLs.
 
 ## API Endpoints
 
@@ -378,6 +381,105 @@ To inspect the endpoints while the API is running:
 curl -i http://127.0.0.1:8000/health/live
 curl -i http://127.0.0.1:8000/health/ready
 ```
+
+### Logging and Monitoring
+
+Every HTTP request processed by the application receives a new server-generated
+UUID4 identifier in the `X-Request-ID` response header. Incoming IDs are ignored
+to prevent spoofing and log injection. The same ID is available through
+`request.state.request_id` and `macrotrack.observability.middleware.get_request_id()`
+during request handling, including synchronous endpoints.
+
+The API writes one structured JSON record per finished request to stdout
+(in both development and production), for example:
+
+```json
+{
+  "timestamp": "2026-01-01T12:00:00+00:00",
+  "level": "INFO",
+  "event": "http.request",
+  "request_id": "198b55e087b9428e96db4b9674968bfd",
+  "method": "GET",
+  "route": "/products/{product_id}",
+  "status_code": 200,
+  "duration_ms": 12.4,
+  "outcome": "completed",
+  "exception": null
+}
+```
+
+- `route` is the registered route template, never the requested URL. Unknown
+  routes use `<unmatched>`; nonstandard HTTP methods use `OTHER`.
+- Normal responses are INFO; HTTP 4xx and aborted requests are WARNING; HTTP 5xx
+  and unhandled exceptions are ERROR. Handled errors are not recorded as
+  unhandled exceptions.
+- The duration uses a monotonic clock and includes application processing and
+  response sending (including streaming and background work before the ASGI
+  call returns), not just endpoint execution or network delivery to the client.
+- Unhandled exceptions before response headers are sent produce a generic
+  HTTP 500 with `Cache-Control: no-store` and the request ID. The error record
+  includes the exception type and up to 32 stack frames (module, function and
+  line). It intentionally omits exception messages, source lines, local variables
+  and chained exception details. If headers have already been sent, the
+  original status cannot be changed: the failure is logged with
+  `outcome: "error"` and the server terminates any incomplete response.
+- Cancellations and detected disconnected transports are recorded as
+  `outcome: "aborted"`. If no response status was announced, the status is null.
+
+Logs do not include raw URLs, path parameters, query strings, IP addresses,
+headers, cookies, request or response bodies, user IDs, passwords, tokens or
+database connection strings. Standard Uvicorn access logging is disabled during
+the application lifespan to avoid duplicate, potentially sensitive raw-URL logs.
+The supported Uvicorn command also uses `--no-access-log`. Server lifecycle
+logs, other libraries, background cleanup and reverse proxies have their own
+logging configuration; do not enable raw request logging or SQL parameter
+logging in production. Configure external log collection, rotation and retention
+at deployment. The JSON diagnostic logger writes synchronously to stdout.
+
+#### Metrics
+
+| Method | Endpoint | Access |
+|--------|----------|--------|
+| GET | `/metrics` | Administrator bearer key |
+
+The endpoint is not public, does not require PostgreSQL or Redis, and returns
+`Cache-Control: no-store`. An ordinary user access token is not sufficient.
+It provides Prometheus-compatible plain text without adding a monitoring
+dependency or starting a monitoring server:
+
+| Metric | Meaning |
+|--------|---------|
+| `macrotrack_http_requests_total{status_class}` | Finished requests, grouped by HTTP status class (or `none` if no status was sent) |
+| `macrotrack_http_server_errors_total` | Requests with an HTTP 5xx response or unhandled exception, counted once |
+| `macrotrack_http_exceptions_total` | Requests with unhandled exceptions, including failures after response headers |
+| `macrotrack_http_aborted_total` | Cancelled or incomplete requests without an unhandled exception |
+| `macrotrack_http_in_flight` | HTTP requests currently being handled |
+| `macrotrack_http_request_duration_seconds` | Cumulative latency histogram with buckets, total count and sum in seconds |
+
+Counters and the histogram use fixed-size, thread-safe, process-local state;
+there are no user IDs, request IDs, URLs or other variable labels. No database
+writes are performed. Health checks and metrics requests themselves are included;
+a scrape sees itself in the in-flight gauge, but only completed earlier requests
+in the counters. The metrics reset when a process restarts; each worker has its
+own counters. Aggregate across independently scraped instances/workers when
+deploying multiple processes; do not treat repeated scrapes through a load
+balancer as one monotonic counter. Central dashboards, alerting, persistent
+storage and multi-worker aggregation are deferred to deployment.
+
+Inspect the request ID with:
+
+```bash
+curl -i http://127.0.0.1:8000/health/live
+```
+
+Inspect metrics using Swagger's administrator authorization or the following
+local-development command, with `ADMIN_API_KEY` already set in your shell:
+
+```bash
+curl -i -H "Authorization: Bearer ${ADMIN_API_KEY}" http://127.0.0.1:8000/metrics
+```
+
+Use HTTPS and restrict access to the monitoring endpoint in production.
 
 ### Product Catalog
 
@@ -550,7 +652,7 @@ The API key is read from the `ADMIN_API_KEY` environment variable.
 Requests without valid administrator credentials receive HTTP `401 Unauthorized`.
 
 Only product catalog reads and the health checks are public GET endpoints. Favorites, the user profile and all food diary
-endpoints, including nutrition goals and progress, require a valid user access token.
+endpoints, including nutrition goals and progress, require a valid user access token. The monitoring endpoint requires the administrator key.
 
 This is a separate administrator authentication mechanism for the current MVP.
 
@@ -1097,6 +1199,10 @@ integration with the food diary and goal endpoints.
 Health tests cover liveness without dependency access, readiness success and all failure combinations,
 concurrent probes, timeouts, sanitized errors, and successful probes against the isolated PostgreSQL
 and Redis test resources.
+
+Observability tests cover server-generated IDs, JSON records, route templates, secret exclusion,
+handled and unhandled errors, streaming failures, cancellations, concurrent context isolation,
+metrics access control, fixed histogram buckets, and thread-safe counters.
 
 ### 4. Run static checks
 

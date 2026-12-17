@@ -8,6 +8,7 @@ def test_api_route_contract() -> None:
         "/recipes": {"get", "post"},
         "/recipes/{recipe_id}": {"get", "patch", "delete"},
         "/health": {"get"},
+        "/metrics": {"get"},
         "/health/live": {"get"},
         "/health/ready": {"get"},
         "/products": {"get", "post"},
