@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import TypedDict
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,8 +11,22 @@ from macrotrack.models.user import User
 from macrotrack.tokens import create_access_token
 
 
+class IngredientPayload(TypedDict):
+    product_id: int
+    grams: int | str
+
+
+class RecipePayload(TypedDict):
+    name: str
+    cooked_weight_grams: int
+    ingredients: list[IngredientPayload]
+
+
+type RecipeSetup = tuple[dict[str, str], dict[str, str], RecipePayload]
+
+
 @pytest.fixture
-def setup_recipe(db_session: Session):
+def setup_recipe(db_session: Session) -> RecipeSetup:
     users = [User(username=f"cook_{i}", password_hash="unused") for i in range(2)]
     products = [
         Product(
@@ -42,7 +57,7 @@ def setup_recipe(db_session: Session):
     )
 
 
-def test_recipe_lifecycle(client: TestClient, setup_recipe):
+def test_recipe_lifecycle(client: TestClient, setup_recipe: RecipeSetup) -> None:
     owner, other, body = setup_recipe
     response = client.post("/recipes", headers=owner, json=body)
     assert response.status_code == 201
@@ -73,7 +88,9 @@ def test_recipe_lifecycle(client: TestClient, setup_recipe):
     assert client.get(url, headers=owner).status_code == 404
 
 
-def test_recipe_rollback_and_product_deletion(client: TestClient, setup_recipe):
+def test_recipe_rollback_and_product_deletion(
+    client: TestClient, setup_recipe: RecipeSetup
+) -> None:
     owner, _, body = setup_recipe
     data = client.post("/recipes", headers=owner, json=body).json()
     url = f"/recipes/{data['id']}"
@@ -111,17 +128,21 @@ def test_recipe_rollback_and_product_deletion(client: TestClient, setup_recipe):
         {"name": None},
     ],
 )
-def test_recipe_validation(client: TestClient, setup_recipe, change):
+def test_recipe_validation(
+    client: TestClient, setup_recipe: RecipeSetup, change: dict[str, object]
+) -> None:
     owner, _, body = setup_recipe
     assert client.post("/recipes", headers=owner, json=body | change).status_code == 422
     assert client.patch("/recipes/1", headers=owner, json=change).status_code == 422
 
 
-def test_recipe_auth(client: TestClient):
+def test_recipe_auth(client: TestClient) -> None:
     assert client.get("/recipes").status_code == 401
 
 
-def test_recipe_pagination_and_cache(client: TestClient, setup_recipe):
+def test_recipe_pagination_and_cache(
+    client: TestClient, setup_recipe: RecipeSetup
+) -> None:
     owner, other, body = setup_recipe
     pages = [
         client.post("/recipes", headers=owner, json=body | {"name": str(i)}).json()
@@ -139,7 +160,9 @@ def test_recipe_pagination_and_cache(client: TestClient, setup_recipe):
     assert denied.headers["Cache-Control"] == "no-store"
 
 
-def test_recipe_limit(client: TestClient, setup_recipe, db_session: Session):
+def test_recipe_limit(
+    client: TestClient, setup_recipe: RecipeSetup, db_session: Session
+) -> None:
     owner, _, body = setup_recipe
     products = [
         Product(name=f"limit_{i}", calories=1, protein=0, fat=0, carbs=0)
@@ -161,7 +184,9 @@ def test_recipe_limit(client: TestClient, setup_recipe, db_session: Session):
     assert len(result.json()["ingredients"]) == 100
 
 
-def test_recipe_round_once_and_recalculate(client: TestClient, setup_recipe):
+def test_recipe_round_once_and_recalculate(
+    client: TestClient, setup_recipe: RecipeSetup
+) -> None:
     owner, _, body = setup_recipe
     item = body["ingredients"][0] | {"grams": "0.50"}
     admin = {
@@ -186,17 +211,21 @@ def test_recipe_round_once_and_recalculate(client: TestClient, setup_recipe):
 
 @pytest.mark.parametrize("operation", ["patch", "delete"])
 def test_recipe_commit_rollback(
-    operation, setup_recipe, db_session: Session, monkeypatch
-):
+    operation: str,
+    setup_recipe: RecipeSetup,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from macrotrack.schemas.recipe import RecipeCreate, RecipeUpdate
     from macrotrack.services.recipes import delete_recipe, get_recipe, save_recipe
     from macrotrack.tokens import decode_access_token
 
     owner, _, body = setup_recipe
     uid = decode_access_token(owner["Authorization"].split()[1])
+    assert uid is not None
     recipe = save_recipe(db_session, uid, RecipeCreate.model_validate(body))
 
-    def fail():
+    def fail() -> None:
         raise RuntimeError("commit failed")
 
     with monkeypatch.context() as patch:

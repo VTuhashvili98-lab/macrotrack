@@ -5,6 +5,7 @@ from secrets import token_hex
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx2 import Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -43,14 +44,16 @@ def test_history_and_calendar_progress(
     assert client.get(URL + "/history", headers=headers).json() == []
     assert client.get(URL + "/history").status_code == 401
 
-    def put(calories: str):
+    def put(calories: str) -> dict[str, object]:
         response = client.put(
             URL, headers=headers, json=TARGETS | {"calories": calories}
         )
         assert response.status_code == 200, response.text
-        return response.json()
+        data = response.json()
+        assert isinstance(data, dict)
+        return data
 
-    def progress(day: str, period: str = "day"):
+    def progress(day: str, period: str = "day") -> Response:
         return client.get(
             URL + "/progress",
             headers=headers,

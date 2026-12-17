@@ -14,6 +14,8 @@ END = "2026-12-16T00:00:00Z"
 PERIOD = {"start": START, "end": END}
 BODY = {"grams": "150", "eaten_at": START, "meal_type": "lunch"}
 
+type RecipeSources = tuple[dict[str, str], dict[str, str], int, int]
+
 
 @pytest.fixture(autouse=True)
 def known_goal_clock(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -25,7 +27,7 @@ def known_goal_clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def sources(client: TestClient, db_session: Session):
+def sources(client: TestClient, db_session: Session) -> RecipeSources:
     users = [
         User(username=f"recipe_diary_{i}", password_hash="unused") for i in range(2)
     ]
@@ -51,10 +53,14 @@ def sources(client: TestClient, db_session: Session):
         },
     )
     assert recipe.status_code == 201, recipe.text
-    return owner, other, product.id, recipe.json()["id"]
+    recipe_id = recipe.json()["id"]
+    assert isinstance(recipe_id, int)
+    return owner, other, product.id, recipe_id
 
 
-def test_recipe_diary_history(client: TestClient, sources, db_session: Session):
+def test_recipe_diary_history(
+    client: TestClient, sources: RecipeSources, db_session: Session
+) -> None:
     owner, other, product_id, recipe_id = sources
     body = {**BODY, "recipe_id": recipe_id}
     assert client.post("/food-entries", headers=other, json=body).status_code == 404
@@ -104,7 +110,11 @@ def test_recipe_diary_history(client: TestClient, sources, db_session: Session):
         ("meal", "2026-12-17"),
         ("day", "2026-12-18"),
     ):
-        data = {"scope": scope, "target_day": target, "timezone_name": "UTC"}
+        data: dict[str, str | int] = {
+            "scope": scope,
+            "target_day": target,
+            "timezone_name": "UTC",
+        }
         if scope == "entry":
             data["entry_id"] = entry["id"]
         else:
@@ -174,7 +184,9 @@ def test_recipe_diary_history(client: TestClient, sources, db_session: Session):
     assert Decimal(progress.json()["calories"]["consumed"]) == 800
 
 
-def test_recipe_source_replacement_and_validation(client: TestClient, sources):
+def test_recipe_source_replacement_and_validation(
+    client: TestClient, sources: RecipeSources
+) -> None:
     owner, other, product_id, recipe_id = sources
     for fields in (
         {},
