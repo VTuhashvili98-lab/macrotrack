@@ -3,6 +3,7 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.errors import CheckViolation
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -283,7 +284,7 @@ def test_diary_pagination_preserves_order_and_owner(
     owner, other, product_id = diary_api_data
     ids = [_create_entry(client, owner, product_id) for _ in range(3)]
     _create_entry(client, other, product_id)
-    params = {"start": START, "end": END, "limit": 2}
+    params: dict[str, str | int] = {"start": START, "end": END, "limit": 2}
 
     first = client.get("/food-entries", headers=owner, params=params)
     second = client.get("/food-entries", headers=owner, params={**params, "offset": 2})
@@ -545,7 +546,12 @@ def test_meal_filter_and_totals(
         ids.append(created.json()["id"])
     _create_entry(client, owner, product_id)
 
-    params = {**period, "meal_type": "breakfast", "limit": 1, "offset": 1}
+    params: dict[str, str | int] = {
+        **period,
+        "meal_type": "breakfast",
+        "limit": 1,
+        "offset": 1,
+    }
     page = client.get("/food-entries", headers=owner, params=params)
     assert [row["id"] for row in page.json()] == [ids[0]]
     params["meal_type"] = "invalid"
@@ -587,7 +593,9 @@ def test_meal_database_default_and_constraint(
             text("UPDATE food_entries SET meal_type = 'invalid' WHERE id = :id"),
             {"id": entry_id},
         )
-    assert exc.value.orig.diag.constraint_name == "ck_food_entries_meal_type"
+    original = exc.value.orig
+    assert isinstance(original, CheckViolation)
+    assert original.diag.constraint_name == "ck_food_entries_meal_type"
 
 
 COPY_URL = "/food-entries/copy"
@@ -616,12 +624,13 @@ def test_copy_scope(
         created = client.post("/food-entries", headers=headers, json=payload)
         ids.append(created.json()["id"])
 
+    request: dict[str, str | int]
     if scope == "entry":
         request = {**COPY_TARGET, "scope": scope, "entry_id": ids[0]}
     elif scope == "meal":
         request = {**COPY_DAY, "scope": scope, "meal_type": "breakfast"}
     else:
-        request = COPY_DAY
+        request = {**COPY_DAY}
     response = client.post(COPY_URL, headers=owner, json=request)
     assert response.status_code == 201
     assert response.json() == {"copied_count": count}
@@ -809,7 +818,9 @@ def test_analytics_rejects_invalid_period(
 
 @pytest.mark.parametrize("scope", ["entry", "meal", "day"])
 def test_catalog_edits_preserve_diary_and_copies(
-    client: TestClient, diary_api_data, scope: str
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    scope: str,
 ) -> None:
     owner, _, product_id = diary_api_data
     entry_id = _create_entry(client, owner, product_id)
@@ -840,7 +851,7 @@ def test_catalog_edits_preserve_diary_and_copies(
     }
     updated = client.patch(url, headers=owner, json=patch).json()
     assert updated["product_name"] == original["product_name"]
-    request = COPY_DAY
+    request: dict[str, str | int] = {**COPY_DAY}
     if scope == "entry":
         request = {**COPY_TARGET, "scope": "entry", "entry_id": entry_id}
     elif scope == "meal":
@@ -887,7 +898,9 @@ def test_catalog_edits_preserve_diary_and_copies(
     ],
 )
 def test_snapshot_fields_are_server_owned(
-    client: TestClient, diary_api_data, field: str
+    client: TestClient,
+    diary_api_data: tuple[dict[str, str], dict[str, str], int],
+    field: str,
 ) -> None:
     owner, _, product_id = diary_api_data
     entry_id = _create_entry(client, owner, product_id)

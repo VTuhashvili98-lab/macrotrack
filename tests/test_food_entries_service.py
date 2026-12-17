@@ -71,9 +71,9 @@ def test_reads_keep_original_product_values(
 ) -> None:
     user_id, _, product_id = diary_data
     entry = create_food_entry(db_session, user_id, _data(product_id))
-    product = db_session.get(Product, product_id)
-    assert product is not None
-    product.calories = Decimal("130")
+    original_product = db_session.get(Product, product_id)
+    assert original_product is not None
+    original_product.calories = Decimal("130")
     db_session.commit()
 
     current = get_food_entry(db_session, user_id, entry.id)
@@ -220,9 +220,9 @@ def test_summary_sums_saved_nutrients_and_filters_period_and_owner(
     assert summary.fat == Decimal("2.788756")
     assert summary.carbs == Decimal("54.049904")
 
-    product = db_session.get(Product, product_id)
-    assert product is not None
-    product.calories = Decimal("130")
+    original_product = db_session.get(Product, product_id)
+    assert original_product is not None
+    original_product.calories = Decimal("130")
     db_session.commit()
     assert summarize_food_entries(db_session, user_id, START, END).calories == Decimal(
         "290.23373"

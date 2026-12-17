@@ -1,7 +1,7 @@
 from macrotrack.security import hash_password, verify_password
 
 
-def test_hash_password():
+def test_hash_password() -> None:
     password = "123"
 
     hashed_password = hash_password(password)

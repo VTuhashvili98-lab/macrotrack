@@ -122,7 +122,7 @@ def test_search_and_pagination(client: TestClient, admin: dict[str, str]) -> Non
         {"search": "x" * 201},
     ],
 )
-def test_invalid_query(client: TestClient, params: dict[str, object]) -> None:
+def test_invalid_query(client: TestClient, params: dict[str, str | int]) -> None:
     assert client.get("/products", params=params).status_code == 422
 
 

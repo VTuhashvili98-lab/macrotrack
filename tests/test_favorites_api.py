@@ -77,7 +77,7 @@ def test_favorite_search_and_pagination(
     for product_id in products:
         response = client.put(f"/favorites/{product_id}", headers=headers)
         assert response.status_code == 204
-    params = {"search": " MILK ", "limit": 1, "offset": 1}
+    params: dict[str, str | int] = {"search": " MILK ", "limit": 1, "offset": 1}
     page = client.get("/favorites", headers=headers, params=params)
     assert [p["name"] for p in page.json()] == ["Z milk"]
     literal = client.get("/favorites", headers=headers, params={"search": "%"})
