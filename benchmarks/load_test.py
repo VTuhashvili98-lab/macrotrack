@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import errno
 import json
 import os
 import platform
@@ -20,6 +21,7 @@ from typing import Literal
 
 import httpx
 import psycopg
+import uvicorn
 from redis import Redis
 from redis.exceptions import RedisError
 
@@ -38,6 +40,9 @@ DB_PASSWORD = "macrotrack_load_only_password"
 DB_PORT = 55432
 REDIS_PORT = 56379
 MAX_USERS = 500
+LISTEN_BACKLOG = 2048
+REQUEST_TIMEOUT = 10.0
+KEEPALIVE_SECONDS = 5
 CSRF = {"X-CSRF-Protection": "1"}
 PRODUCT_PREFIX = "Benchmark product"
 SeedField = Literal["id", "access_token"]
@@ -185,7 +190,7 @@ def running_server(env: dict[str, str], output_dir: Path) -> Iterator[tuple[str,
     # Bind an ephemeral loopback socket ourselves; never accept an external target.
     with socket.socket() as listener, (output_dir / "server.log").open("wb") as log:
         listener.bind(("127.0.0.1", 0))
-        listener.listen(2048)
+        listener.listen(LISTEN_BACKLOG)
         port = listener.getsockname()[1]
         server = subprocess.Popen(
             [
@@ -197,6 +202,10 @@ def running_server(env: dict[str, str], output_dir: Path) -> Iterator[tuple[str,
                 str(listener.fileno()),
                 "--workers",
                 "1",
+                "--backlog",
+                str(LISTEN_BACKLOG),
+                "--timeout-keep-alive",
+                str(KEEPALIVE_SECONDS),
                 "--no-access-log",
             ],
             env=env,
@@ -228,6 +237,21 @@ def json_field(response: httpx.Response, field: SeedField) -> int | str | None:
     return value if isinstance(value, str) and value else None
 
 
+def transport_reason(exc: httpx.RequestError) -> str:
+    """Report the HTTPX category and OS error code without exception text or URLs."""
+    category = type(exc).__name__
+    cause: BaseException | None = exc
+    # HTTPX, httpcore and the async backend may each wrap the socket error.
+    # Bound traversal even if a custom transport creates a cyclic exception chain.
+    for _ in range(10):
+        if cause is None:
+            break
+        if isinstance(cause, OSError) and cause.errno is not None:
+            return f"{category}:{errno.errorcode.get(cause.errno, str(cause.errno))}"
+        cause = cause.__cause__ or cause.__context__
+    return category
+
+
 async def observed_request(
     client: httpx.AsyncClient,
     observations: list[Observation],
@@ -244,10 +268,15 @@ async def observed_request(
     endpoint = label or f"{method} {path}"
     try:
         response = await client.request(method, path, json=data, params=params)
-    except httpx.RequestError:
+    except httpx.RequestError as exc:
         observations.append(
             Observation(
-                endpoint, (perf_counter() - start) * 1000, "transport_error", False
+                endpoint,
+                (perf_counter() - start) * 1000,
+                "transport_error",
+                False,
+                transport_reason(exc),
+                datetime.now(timezone.utc).isoformat(),
             )
         )
         return None
@@ -277,8 +306,11 @@ async def require_request(
         client, observations, method, path, expected=expected, data=data, field=field
     )
     if response is None:
+        failure = observations[-1]
+        reason = f" {failure.transport_error}" if failure.transport_error else ""
         raise SetupError(
-            f"Fixture setup failed: {method} {path} ({observations[-1].status})"
+            f"Fixture setup failed: {failure.endpoint} "
+            f"({failure.status}{reason}, {failure.duration_ms:.2f} ms)"
         )
     return response
 
@@ -287,9 +319,13 @@ def client_for(base_url: str) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         base_url=base_url,
         trust_env=False,
-        timeout=10.0,
+        timeout=REQUEST_TIMEOUT,
         headers=CSRF,
-        limits=httpx.Limits(max_connections=1, max_keepalive_connections=1),
+        limits=httpx.Limits(
+            max_connections=1,
+            max_keepalive_connections=1,
+            keepalive_expiry=KEEPALIVE_SECONDS,
+        ),
     )
 
 
@@ -566,8 +602,8 @@ async def save_server_metrics(base_url: str, admin_key: str, destination: Path) 
                     f"Metrics snapshot unavailable: HTTP {response.status_code}",
                     flush=True,
                 )
-        except httpx.RequestError:
-            print("Metrics snapshot unavailable", flush=True)
+        except httpx.RequestError as exc:
+            print(f"Metrics snapshot unavailable: {transport_reason(exc)}", flush=True)
 
 
 async def run_load(
@@ -608,6 +644,12 @@ async def run_load(
                 f"{report.total.rps} RPS, {report.total.failures} errors",
                 flush=True,
             )
+            for sample in report.transport_error_samples:
+                print(
+                    f"{sample.failed_at_utc} {sample.endpoint} "
+                    f"{sample.transport_error} {sample.duration_ms:.2f} ms",
+                    flush=True,
+                )
             # Write after each stage so completed measurements survive interruptions.
             (options.output_dir / "report.md").write_text(
                 markdown_report(setup_stats, reports), encoding="utf-8"
@@ -621,6 +663,12 @@ async def run_load(
                             "cpu_count": os.cpu_count(),
                             "python": platform.python_version(),
                             "workers": 1,
+                            "httpx": httpx.__version__,
+                            "uvicorn": uvicorn.__version__,
+                            "connections_per_user": 1,
+                            "timeout_seconds": REQUEST_TIMEOUT,
+                            "keepalive_seconds": KEEPALIVE_SECONDS,
+                            "requested_backlog": LISTEN_BACKLOG,
                         },
                         "target_seconds": options.seconds,
                         "think_time": options.think_time,

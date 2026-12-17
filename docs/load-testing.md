@@ -97,6 +97,30 @@ The API and generator share a machine (one Uvicorn worker); synthetic fixtures
 are small, stages are short, and no Internet/TLS/network latency is modeled.
 These results are a baseline, not a guarantee of production capacity.
 
+## Diagnosing transport failures
+
+`statuses.transport_error` still counts all failed HTTPX requests. Inspect
+`transport_errors` on a stage total or endpoint in `report.json` for counts
+by exception type and optional OS code. For example, `ConnectError:ECONNRESET`
+indicates a reset during connection establishment. A `PoolTimeout` concerns
+the HTTP client pool, whereas `ReadTimeout` means the client timed out
+waiting for data. Neither identifies a SQLAlchemy error by itself.
+
+`report.md` groups these counts by stage and endpoint. The console and
+`transport_error_samples` include the first 20 failures per stage with UTC
+completion time, method and route label, reason and elapsed milliseconds.
+Raw exception text, tokens, headers, request bodies and query parameters
+are excluded. Compare the timestamps with `server.log`. A missing request
+can be a connection failure before the ASGI application sees it. Counters
+include every failure even after the sample limit. There are no retries.
+
+Each virtual user has a separate client and sends one request at a time.
+HTTPX permits one connection per client with a 10 s timeout per operation.
+The client and server keep idle connections for 5 s. Uvicorn uses one
+worker and requests a listen backlog of 2048. The operating system can
+impose a lower effective limit. Starting many previously idle users can
+create a burst of TCP handshakes at the first product search.
+
 ## GitHub Actions
 
 The separate **Load test / benchmark** workflow runs when a PR changes the benchmark,

@@ -1,6 +1,9 @@
 import argparse
 import asyncio
+import errno
 import json
+from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -271,3 +274,70 @@ def test_recovery_reuses_first_level_and_preserves_results(
     assert "| 1 (recovery) |" in (tmp_path / "report.md").read_text()
     data = json.loads((tmp_path / "report.json").read_text())
     assert [stage["recovery"] for stage in data["stages"]] == [False, False, True]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.ConnectTimeout,
+        httpx.PoolTimeout,
+        httpx.WriteTimeout,
+        httpx.ReadTimeout,
+        httpx.ReadError,
+        httpx.WriteError,
+        httpx.RemoteProtocolError,
+        httpx.ConnectError,
+    ],
+)
+def test_distinct_httpx_failures(error: type[httpx.RequestError]) -> None:
+    assert load_test.transport_reason(error("secret")) == error.__name__
+
+
+def test_transport_diagnostics_are_safe_and_bounded() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        try:
+            raise ConnectionResetError(errno.ECONNRESET, "secret message")
+        except ConnectionResetError:
+            # The socket errno can be behind both explicit and implicit wrappers.
+            try:
+                raise OSError("wrapper")
+            except OSError as wrapper:
+                raise httpx.ConnectError("secret request", request=request) from wrapper
+
+    async def run() -> None:
+        observations: list[Observation] = []
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            base_url="http://test",
+            headers={"Authorization": "Bearer secret"},
+        ) as client:
+            for _ in range(24):
+                await observed_request(
+                    client,
+                    observations,
+                    "GET",
+                    "/products",
+                    params={"search": "secret"},
+                )
+            with pytest.raises(SetupError, match="ConnectError:ECONNRESET") as exc:
+                await require_request(
+                    client, [], "POST", "/users", data={"password": "secret"}
+                )
+            assert "secret" not in str(exc.value)
+        report = stage_report(250, 10, observations, [])
+        assert report.total.statuses == {"transport_error": 24}
+        assert report.total.failures == 24
+        assert report.endpoints["GET /products"].transport_errors == {
+            "ConnectError:ECONNRESET": 24
+        }
+        assert len(report.transport_error_samples) == 20
+        sample = report.transport_error_samples[0]
+        assert sample.failed_at_utc is not None
+        assert datetime.fromisoformat(sample.failed_at_utc).tzinfo is not None
+        assert sample.endpoint == "GET /products"
+        assert sample.duration_ms >= 0
+        summary = markdown_report(summarize([], 0), [report])
+        assert "24 × `ConnectError:ECONNRESET`" in summary
+        assert "secret" not in summary + json.dumps(asdict(report))
+
+    asyncio.run(run())
