@@ -71,7 +71,8 @@ def _lock_family_and_token(
     if family_id is None:
         return None
 
-    # All operations acquire the same family lock before touching token rows.
+    # Refresh and logout acquire the same family lock before token rows.
+    # The caller holds it until commit or rollback, including successor issuance.
     family = session.scalar(
         select(AuthSession)
         .where(AuthSession.id == family_id)
@@ -131,5 +132,7 @@ def revoke_refresh_token(session: Session, token: str) -> None:
         return
     family, record = locked
     now = datetime.now(timezone.utc)
+    # Logout can arrive with the old cookie after a concurrent rotation.
+    # Revoking the family must still invalidate the already-issued successor.
     if record.revoked_at is not None or record.expires_at > now:
         _revoke_family(session, family, now)

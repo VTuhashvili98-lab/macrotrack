@@ -20,6 +20,11 @@ This is not a penetration test or a production security certification.
 - Login, refresh and logout require a custom CSRF header. Keep the frontend
   same-origin, or configure CORS for explicitly trusted origins only.
 - Logout revokes the family of a valid or consumed refresh token and expires its cookie.
+  Refresh and logout serialize on the family row: whichever commits first, the family and all
+  its tokens are unusable for refresh after logout commits. Separate sessions are unaffected.
+  Integration tests exercise both orderings and a refresh response delayed until after logout.
+  A late response may still contain a revoked cookie and a previously issued access JWT; the
+  frontend must discard late results and coordinate logout with refresh, including across tabs.
 - Registration, login and refresh have separate per-client-IP atomic Redis fixed-window
   counters (defaults: 5, 5 and 30 requests per 60 seconds). Excess requests receive HTTP 429
   with Retry-After; Redis failures or missing client addresses deny the operation with HTTP 503.
