@@ -121,6 +121,24 @@ worker and requests a listen backlog of 2048. The operating system can
 impose a lower effective limit. Starting many previously idle users can
 create a burst of TCP handshakes at the first product search.
 
+### Isolate connection establishment
+
+Run `uv run python -m benchmarks.connection_probe` on the same machine.
+It starts its own loopback Uvicorn process without querying PostgreSQL or
+Redis. Three rounds compare the following requests to `GET /health/live`
+at 10, 50, 100, 250, 500 and back to 10 clients. Each client sends one
+request per level, with a 0.2 s pause between levels.
+
+- **direct** starts each level immediately, reusing active clients and
+  adding new connections as the group grows.
+- **prepare** uses a separate group of clients in batches of 25.
+- **warm** repeats the same levels with the prepared clients.
+
+The command prints p95, statuses and failure counts for each phase. It exits
+with a nonzero status if any measured phase fails. A direct-only reset suggests
+pressure during connection establishment. It cannot identify a particular
+kernel or server limit. This control does not warm up the main load test.
+
 ## GitHub Actions
 
 The separate **Load test / benchmark** workflow runs when a PR changes the benchmark,

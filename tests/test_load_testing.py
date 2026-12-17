@@ -11,7 +11,7 @@ import httpx
 import psycopg
 import pytest
 
-from benchmarks import load_test
+from benchmarks import connection_probe, load_test
 from benchmarks.load_test import (
     DB_NAME,
     DB_PORT,
@@ -341,3 +341,35 @@ def test_transport_diagnostics_are_safe_and_bounded() -> None:
         assert "secret" not in summary + json.dumps(asdict(report))
 
     asyncio.run(run())
+
+
+def test_connection_probe_keeps_direct_failures_separate(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clients: list[httpx.AsyncClient] = []
+    calls: list[int] = []
+
+    def client_for(url: str) -> httpx.AsyncClient:
+        index = len(clients)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.url.path == "/health/live"
+            calls.append(index)
+            if index == 0:
+                raise httpx.ConnectError("private detail")
+            return httpx.Response(200)
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url=url)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(connection_probe, "client_for", client_for)
+    assert not asyncio.run(connection_probe.compare("http://test", (1, 2)))
+    assert sorted(calls) == [0, 0, 1, 2, 2, 2, 3, 3]
+    assert all(client.is_closed for client in clients)
+    output = capsys.readouterr().out
+    assert "direct: 1/2 errors" in output
+    assert "prepare: 0/2 errors" in output
+    assert "warm: 0/2 errors" in output
+    assert "ConnectError" in output
+    assert "private detail" not in output
