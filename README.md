@@ -1253,6 +1253,56 @@ Any failed check, migration, or test fails the `test` job. Review the job logs a
 above before merging. To enforce this policy on GitHub, configure a branch protection rule or ruleset
 for `main` that requires the CI `test` check; the workflow itself does not enforce merge protection.
 
+## Dependency Audit
+
+MacroTrack audits its locked Python dependencies using uv's built-in security
+scanner. Run from the project root with uv 0.13.15 (the version pinned in the
+audit workflow; the command is still experimental):
+
+```bash
+uv audit --locked
+```
+
+The scanner queries the OSV vulnerability service for known advisories affecting
+the versions in `uv.lock`. It includes direct and transitive Python dependencies,
+including development dependencies. `--locked` is intentional: an audit must
+check the committed versions, not silently resolve a new set. No additional
+audit package, database connection, application secrets, or running API is needed.
+Internet access to the advisory service is required. To inspect a structured
+report, use `uv audit --locked --output-format json` (the JSON schema is experimental).
+
+The separate `Dependency audit / audit` GitHub Actions check
+(`.github/workflows/dependency-audit.yml`) runs on PRs to `main`, pushes to
+`main`, daily at 03:17 UTC, and on manual dispatch. It fails on a vulnerable
+dependency or an unsuccessful scan; findings are not automatically ignored.
+Scheduled scans catch newly published advisories even when the repository has
+not changed. Require the `audit` check as well as the existing CI `test` check
+in the repository's branch protection rules if merge blocking is desired.
+
+`.github/dependabot.yml` enables weekly version-update pull requests for the
+uv lockfile (including indirect dependencies) and GitHub Actions. Review each
+update and its CI results before merging. Dependabot does not automatically merge
+changes; repository-level Dependabot alerts/security updates can be enabled
+separately in GitHub's security settings.
+
+When an advisory is reported:
+
+1. Read the advisory and determine which locked package is affected.
+2. Upgrade to a fixed release, preferably with `uv lock --upgrade-package PACKAGE`
+   (adjust the declared version range in `pyproject.toml` if necessary).
+3. Review the lockfile diff, rerun `uv audit --locked` and run the full CI checks.
+4. If no fix is available, document the risk and mitigation before considering
+   a time-limited, explicitly reviewed exception. Do not bypass the check to
+   obtain a green build.
+
+The initial audit checked 84 third-party locked packages on December 17, 2026
+and reported no known vulnerabilities or adverse package statuses. The advisory
+database changes over time; a passing audit is not a guarantee of security.
+The scanner does not replace a source-code review or scan operating-system
+packages, database/Redis container images, or GitHub Actions internals. Those
+components need separate review/scanning before production deployment. Update
+the pinned uv version deliberately and revalidate the audit command when updating.
+
 ## Development Workflow
 
 The project follows a feature-branch development approach.
