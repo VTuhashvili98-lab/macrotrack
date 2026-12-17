@@ -536,9 +536,19 @@ set `REFRESH_COOKIE_SECURE=false` in your local .env if your browser or HTTP cli
 over loopback HTTP. Automated integration tests use HTTPS URLs. Do not disable Secure in production.
 
 Logout returns `204 No Content`, revokes the family of a valid or previously rotated refresh token, and expires its cookie.
-It is idempotent even if the cookie is missing or invalid. The frontend must clear its in-memory access token
-and coordinate logout with in-flight refresh requests, including across tabs. Already-issued access tokens remain valid
-until expiry (up to the configured access token lifetime, 15 minutes by default, capped by the absolute deadline). See [security review](docs/security-review.md) for deployment limitations.
+It is idempotent even if the cookie is missing or invalid. Refresh and logout acquire the same PostgreSQL
+session-row lock before locking token rows. If logout commits first, refresh returns 401 without issuing a
+successor. If refresh commits first, logout using even the old consumed token revokes its successor.
+Separate login sessions are unaffected. Concurrent integration tests verify both orderings using independent
+connections and PostgreSQL's lock-wait information, and verify that a delayed successful refresh response
+arriving after logout cannot restore the revoked refresh session.
+
+A delayed response may still contain an obsolete refresh cookie and an already-issued access JWT.
+The frontend must stop scheduling refreshes when logout begins, clear its in-memory access token, ignore
+late refresh results, and coordinate across tabs. The server rejects the revoked refresh cookie even if it
+is restored by response ordering. Already-issued access tokens remain valid until expiry (15 minutes by
+default, capped by the absolute deadline); immediate access-token invalidation is not implemented.
+See [security review](docs/security-review.md) for deployment limitations.
 
 Authentication rate limits use independent Redis fixed-window counters keyed by the ASGI client IP:
 
@@ -964,7 +974,7 @@ uv run --locked --env-file .env pytest -v tests/
 
 The test suite includes unit, schema, service, API, and integration tests. Authentication tests cover
 registration, credential validation, JWT claims and expiry, refresh-cookie rotation and revocation, CSRF,
-logout, concurrent token operations, and Redis rate limiting (including service failure). Configuration and
+logout, concurrent refresh/logout in both transaction orderings, delayed refresh responses, and Redis rate limiting (including service failure). Configuration and
 database infrastructure tests cover validated settings and the session factories. Timestamp tests cover
 explicit offsets, UTC normalization, invalid boundaries, and daylight saving transitions.
 
