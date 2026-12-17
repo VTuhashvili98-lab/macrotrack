@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import platform
+import re
 import secrets
 import socket
 import subprocess
@@ -252,6 +253,16 @@ def transport_reason(exc: httpx.RequestError) -> str:
     return category
 
 
+def is_descriptor_conflict(exc: Exception) -> bool:
+    # On macOS a reset burst can surface this asyncio error directly or
+    # inside an AnyIO task group. Never swallow unrelated programming errors.
+    if isinstance(exc, ExceptionGroup):
+        return all(is_descriptor_conflict(item) for item in exc.exceptions)
+    return isinstance(exc, RuntimeError) and bool(
+        re.match(r"File descriptor [0-9]+ is used by transport <", str(exc))
+    )
+
+
 async def observed_request(
     client: httpx.AsyncClient,
     observations: list[Observation],
@@ -268,14 +279,20 @@ async def observed_request(
     endpoint = label or f"{method} {path}"
     try:
         response = await client.request(method, path, json=data, params=params)
-    except httpx.RequestError as exc:
+    except (httpx.RequestError, RuntimeError, ExceptionGroup) as exc:
+        if isinstance(exc, httpx.RequestError):
+            reason = transport_reason(exc)
+        elif is_descriptor_conflict(exc):
+            reason = "AsyncioDescriptorConflict"
+        else:
+            raise
         observations.append(
             Observation(
                 endpoint,
                 (perf_counter() - start) * 1000,
                 "transport_error",
                 False,
-                transport_reason(exc),
+                reason,
                 datetime.now(timezone.utc).isoformat(),
             )
         )

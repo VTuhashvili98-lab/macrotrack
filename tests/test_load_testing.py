@@ -373,3 +373,42 @@ def test_connection_probe_keeps_direct_failures_separate(
     assert "warm: 0/2 errors" in output
     assert "ConnectError" in output
     assert "private detail" not in output
+
+
+def test_asyncio_descriptor_conflict_is_counted_without_hiding_other_errors() -> None:
+    conflict = RuntimeError(
+        "File descriptor 233 is used by transport <private details>"
+    )
+    unrelated = RuntimeError("unexpected bug")
+    errors = iter(
+        [
+            conflict,
+            ExceptionGroup("connect", [ExceptionGroup("worker", [conflict])]),
+            unrelated,
+            ExceptionGroup("mixed", [conflict, unrelated]),
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise next(errors)
+
+    async def run() -> None:
+        observations: list[Observation] = []
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), base_url="http://test"
+        ) as client:
+            for _ in range(2):
+                assert (
+                    await observed_request(client, observations, "GET", "/products")
+                    is None
+                )
+            with pytest.raises(RuntimeError, match="unexpected bug"):
+                await observed_request(client, observations, "GET", "/products")
+            with pytest.raises(ExceptionGroup, match="mixed"):
+                await observed_request(client, observations, "GET", "/products")
+        stats = summarize(observations, 1)
+        assert stats.failures == stats.requests == 2
+        assert stats.transport_errors == {"AsyncioDescriptorConflict": 2}
+        assert "private details" not in str(observations)
+
+    asyncio.run(run())

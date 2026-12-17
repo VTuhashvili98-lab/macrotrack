@@ -99,12 +99,14 @@ These results are a baseline, not a guarantee of production capacity.
 
 ## Diagnosing transport failures
 
-`statuses.transport_error` still counts all failed HTTPX requests. Inspect
+`statuses.transport_error` counts HTTPX request errors and detected asyncio descriptor conflicts. Inspect
 `transport_errors` on a stage total or endpoint in `report.json` for counts
 by exception type and optional OS code. For example, `ConnectError:ECONNRESET`
 indicates a reset during connection establishment. A `PoolTimeout` concerns
 the HTTP client pool, whereas `ReadTimeout` means the client timed out
-waiting for data. Neither identifies a SQLAlchemy error by itself.
+waiting for data. Neither identifies a SQLAlchemy error by itself. `AsyncioDescriptorConflict`
+marks a generator-side socket descriptor already held by an asyncio
+transport. It counts as a failure. Unrelated runtime errors still propagate.
 
 `report.md` groups these counts by stage and endpoint. The console and
 `transport_error_samples` include the first 20 failures per stage with UTC
