@@ -36,10 +36,11 @@ def audit(path: Path = SNAPSHOT) -> Audit:
                 key = item.name.lower()
                 if key in names or not re.search("[а-яё]", key):
                     raise ValueError("Duplicate or missing Russian name")
-                if (
-                    not 0 < item.calories <= 900
-                    or item.protein + item.fat + item.carbs > 100
-                ):
+                macros = item.protein + item.fat + item.carbs
+                # The verified salt and baking soda records contain explicit zeros.
+                if item.calories == 0 and (code not in {"173468", "175040"} or macros):
+                    raise ValueError("Unexpected zero energy")
+                if item.calories > 900 or macros > 100:
                     raise ValueError("Nutrients outside the catalog bounds")
                 names.add(key)
                 report.candidates[code] = item

@@ -1,15 +1,17 @@
 # Generic foods
 
-MacroTrack includes [600 curated products](../src/macrotrack/catalog/usda_sr_legacy.csv)
+MacroTrack includes [628 curated products](../src/macrotrack/catalog/usda_sr_legacy.csv)
 from the April 2018 [USDA FoodData Central SR Legacy release](https://fdc.nal.usda.gov/download-datasets/).
-This fixed reference covers 16 USDA categories. It is a selection of common foods
+This fixed reference covers 17 USDA categories. It is a selection of common foods
 and ingredients with Russian display names. Values are averages for the specified
 food and preparation. Use a branded label when the actual recipe differs.
 
 ## Operator commands
 
-Use the existing schema at Alembic revision `d17b3ce49102` or later. No API key,
-USDA download, additional migration or background service is required.
+Apply Alembic revision `e5b9a26173cb` before importing. It updates existing
+labels and adds a [search index](catalog-search.md). Operators upgrading from
+600 foods should run the import again to add the 28 new foods. The bundled
+snapshot works offline.
 
 ```bash
 uv run python -m macrotrack.catalog --usda
@@ -22,7 +24,7 @@ The first command validates the entire bundled CSV without connecting to the DB.
 Review the target database and planned counts from the preview before applying.
 Use `--limit 100` with either database mode for a pilot. A later full import
 recognizes previously linked IDs. On an unchanged database the final preview
-reports 600 unchanged codes, zero conflicts, zero new links and zero new products.
+reports 628 unchanged codes, zero conflicts, zero new links and zero new products.
 The positional OFF file and `--country` apply only to the [OFF workflow](open-food-facts.md).
 
 ## Data and identity
@@ -33,6 +35,12 @@ The positional OFF file and `--country` apply only to the [OFF workflow](open-fo
   rice against the cooked entry. Do not convert a dry weight to a cooked one
   using a fixed factor. For example, FDC 169756 and 169757 give 365 and
   130 kcal respectively for dry and cooked white long-grain rice.
+- Гречка сухая and Гречка варёная refer to roasted buckwheat groats before
+  and after cooking (170685 and 170686). Enter sauce separately when weighing
+  ingredients separately. Cream and sour cream labels round fat percentages
+  for display. Calculations use the full stored values.
+- Only salt and baking soda (173468 and 175040) may have all four nutrients
+  explicitly set to zero. Missing values are invalid.
 - The source fields are energy (1008, kcal), protein (1003, g), total lipid
   (1004, g) and carbohydrate by difference (1005, g, including fiber).
   Preserve USDA energy and round half up to two decimals. A simple 4/9/4

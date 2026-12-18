@@ -15,7 +15,7 @@ databases, database migrations, automated testing, and continuous integration.
 
 ## Catalog data
 
-The [generic food catalog](docs/generic-food-catalog.md) bundles 600 unbranded
+The [generic food catalog](docs/generic-food-catalog.md) bundles 628 unbranded
 foods with Russian names and USDA SR Legacy nutrition per 100 g. Run
 `uv run python -m macrotrack.catalog --usda --dry-run` to preview it.
 
@@ -568,13 +568,15 @@ GET /products?search=oat&limit=20&offset=0
 
 | Parameter | Description |
 |---|---|
-| `search` | Optional case-insensitive literal substring of the name or brand, 1–200 characters, not blank |
+| `search` | Optional words or word prefixes across name and brand, case-insensitive, 1–200 characters, not blank |
 | `limit` | Page size, 1–100; default 100 |
 | `offset` | Matching rows to skip, 0–2147483647; default 0 |
 
-Results are sorted by lower(name), then id, and returned as a JSON array. Search precedes pagination.
-Percent, underscore, and slash in search are literal characters, not SQL wildcards. Offset pagination can shift
-when products change between requests. Invalid query parameters return 422.
+Search [ranks matches](docs/catalog-search.md) before pagination. Without a query, the JSON array
+is ordered by lower(name) and id. All words must match, in any order. Russian е and ё are
+equivalent. For example, `рис вареный` finds `Рис белый длиннозёрный варёный` and
+`рис` skips `пористый`. Percent, underscore and slash are literal characters.
+Offset pagination can shift when products change between requests. Invalid parameters return 422.
 
 For example, `GET /products?search=деревне` finds products by the brand `Домик в деревне`.
 A product matching both fields appears once. Favorites use the same search rules.
@@ -1215,7 +1217,7 @@ session, use an explicit refresh or a fresh session when inspecting already load
 Diary tests also cover owner isolation, invalid portions and periods, product replacement, moving entries
 between days, decimal aggregation, empty summaries, DST transitions, pagination, and concurrent partial updates
 with independent PostgreSQL sessions. Product tests cover CRUD, administrator authorization, name and brand normalization, duplicate detection,
-referenced-product deletion, validation, pagination, and literal substring search.
+referenced-product deletion, validation, pagination, and ranked catalog search.
 
 Nutrition goal tests cover database constraints, schema validation, atomic upsert, ownership, deletion,
 and API authorization. Progress tests cover decimal calculations, zero targets, exceeded goals,

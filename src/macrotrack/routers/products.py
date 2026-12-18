@@ -32,7 +32,7 @@ def get_products(
         Query(
             min_length=1,
             max_length=200,
-            description="Case-insensitive literal substring of the product name or brand.",
+            description="Match name and brand words by prefix, ignoring case and е/ё. Results are ranked by relevance.",
         ),
     ] = None,
 ) -> list[ProductRead]:

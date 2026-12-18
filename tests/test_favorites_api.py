@@ -139,3 +139,29 @@ def test_favorite_brand_search_is_personal(
     )
     assert result.status_code == 200
     assert [p["id"] for p in result.json()] == [products[0]]
+
+
+def test_favorite_word_search(
+    client: TestClient, db_session: Session, favorites: tuple[list[int], list[int]]
+) -> None:
+    users, products = favorites
+    for pid, name in zip(
+        products,
+        ["Пористый шоколад", "Рисовые хлопья", "Рис варёный", "Рис"],
+        strict=True,
+    ):
+        item = db_session.get(Product, pid)
+        assert item is not None
+        item.name = name
+    db_session.commit()
+    for i, pid in enumerate(products):
+        assert (
+            client.put(
+                f"/favorites/{pid}", headers=auth(users[int(i == 3)])
+            ).status_code
+            == 204
+        )
+    data = client.get(
+        "/favorites", headers=auth(users[0]), params={"search": "рис"}
+    ).json()
+    assert [p["name"] for p in data] == ["Рис варёный", "Рисовые хлопья"]

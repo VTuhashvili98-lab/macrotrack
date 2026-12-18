@@ -21,9 +21,9 @@ def test_bundled_selection(capsys: pytest.CaptureFixture[str]) -> None:
     report = json.loads(capsys.readouterr().out)
     assert report["source"] == "usda_sr_legacy"
     assert report["mode"] == "audit"
-    assert report["counts"]["unique_products"] == 600
+    assert report["counts"]["unique_products"] == 628
     foods = audit().candidates
-    assert len(foods) == 600
+    assert len(foods) == 628
     assert all(p.brand is None for p in foods.values())
     assert foods["173944"].name == "Банан"
     assert foods["173944"].carbs == Decimal("22.84")
@@ -55,6 +55,8 @@ def test_incompatible_inputs(args: list[str]) -> None:
         "7,Банан,89,1,0,100",
         "8,Банан,89,1,0,23,extra",
         "9,Банан,89,1,0,22.841",
+        "10,Банан,0,0,0,0",
+        "173468,Соль,0,1,0,0",
     ],
 )
 def test_invalid_snapshot_is_rejected_as_a_whole(tmp_path: Path, row: str) -> None:
@@ -95,7 +97,7 @@ def test_sources_are_independent(db_connection: Connection) -> None:
 def test_full_import_search_and_replay(db_session: Session) -> None:
     conn = db_session.connection()
     foods = audit().candidates
-    expected = ImportResult(600, 0, 0, 600, 600)
+    expected = ImportResult(628, 0, 0, 628, 628)
     count = select(func.count()).select_from(ProductSource)
     before = conn.scalar(count)
     assert before is not None
@@ -104,8 +106,8 @@ def test_full_import_search_and_replay(db_session: Session) -> None:
     assert import_products(conn, foods, source="usda_sr_legacy", apply=True) == expected
     assert import_products(
         conn, foods, source="usda_sr_legacy", apply=True
-    ) == ImportResult(600, 600, 0, 0, 0)
-    assert conn.scalar(count) == before + 600
+    ) == ImportResult(628, 628, 0, 0, 0)
+    assert conn.scalar(count) == before + 628
     all_rice = list_products(db_session, search="РИС БЕЛЫЙ ДЛИННОЗЁРНЫЙ")
     assert {p.calories for p in all_rice} == {130, 365}
     assert (

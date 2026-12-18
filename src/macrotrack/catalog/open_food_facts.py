@@ -49,7 +49,8 @@ def identity(product: ProductCreate) -> Identity:
 
 
 def _product(row: dict[str, str], counts: Counter[str]) -> ProductCreate | str:
-    name = row.get("product_name_ru") or row["product_name"]
+    name = (row.get("product_name_ru") or row["product_name"]).replace("&quot;", '"')
+    brand = row["brands"].replace("&quot;", '"')
     code = row["code"]
     values = [row[key] for key in NUTRIENTS]
     russian = bool(CYRILLIC.search(name))
@@ -90,7 +91,7 @@ def _product(row: dict[str, str], counts: Counter[str]) -> ProductCreate | str:
             return "energy_mismatch"
         return ProductCreate(
             name=name,
-            brand=row["brands"] or None,
+            brand=brand or None,
             calories=kcal,
             protein=protein,
             fat=fat,
