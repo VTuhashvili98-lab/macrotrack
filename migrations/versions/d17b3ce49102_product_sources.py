@@ -27,7 +27,9 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.func.now(),
         ),
-        sa.UniqueConstraint("source", "external_id", name="uq_product_sources_external"),
+        sa.UniqueConstraint(
+            "source", "external_id", name="uq_product_sources_external"
+        ),
     )
     op.create_index("ix_product_sources_product_id", "product_sources", ["product_id"])
 

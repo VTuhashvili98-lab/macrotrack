@@ -28,14 +28,16 @@ def import_products(
     if limit is not None and limit < 1:
         raise ValueError("limit must be positive")
     # No network or dump parsing under lock. Staging is connection-local.
-    connection.execute(text("""
+    connection.execute(
+        text("""
         CREATE TEMP TABLE off_stage (
             code text PRIMARY KEY, name text NOT NULL, brand text,
             calories numeric NOT NULL, protein numeric NOT NULL,
             fat numeric NOT NULL, carbs numeric NOT NULL,
             linked_id integer, matched_id integer
         ) ON COMMIT DROP
-    """))
+    """)
+    )
     for batch in batched(islice(candidates.items(), limit), 500):
         connection.execute(
             text("""
@@ -50,11 +52,13 @@ def import_products(
         connection.execute(
             text("LOCK TABLE products, product_sources IN SHARE ROW EXCLUSIVE MODE")
         )
-    connection.execute(text("""
+    connection.execute(
+        text("""
         UPDATE pg_temp.off_stage s SET linked_id = ps.product_id
         FROM product_sources ps
         WHERE ps.source = 'open_food_facts' AND ps.external_id = s.code
-    """))
+    """)
+    )
     match = text("""
         UPDATE pg_temp.off_stage s SET matched_id = p.id
         FROM products p
@@ -64,7 +68,8 @@ def import_products(
               (s.calories, s.protein, s.fat, s.carbs)
     """)
     connection.execute(match)
-    summary = connection.execute(text("""
+    summary = connection.execute(
+        text("""
         SELECT count(*),
             count(*) FILTER (WHERE linked_id = matched_id),
             count(*) FILTER (WHERE linked_id IS NOT NULL
@@ -73,21 +78,26 @@ def import_products(
             count(DISTINCT (lower(name), lower(brand), calories, protein, fat, carbs))
                 FILTER (WHERE linked_id IS NULL AND matched_id IS NULL)
         FROM pg_temp.off_stage
-    """)).one()
+    """)
+    ).one()
     result = ImportResult(*summary)
     if apply and result.new_links:
-        connection.execute(text("""
+        connection.execute(
+            text("""
             INSERT INTO products (name, brand, calories, protein, fat, carbs)
             SELECT DISTINCT ON (lower(name), lower(brand), calories, protein, fat, carbs)
                 name, brand, calories, protein, fat, carbs
             FROM pg_temp.off_stage WHERE linked_id IS NULL AND matched_id IS NULL
             ORDER BY lower(name), lower(brand), calories, protein, fat, carbs, code
-        """))
+        """)
+        )
         connection.execute(match)
-        connection.execute(text("""
+        connection.execute(
+            text("""
             INSERT INTO product_sources (product_id, source, external_id)
             SELECT matched_id, 'open_food_facts', code
             FROM pg_temp.off_stage WHERE linked_id IS NULL
-        """))
+        """)
+        )
     connection.execute(text("DROP TABLE pg_temp.off_stage"))
     return result

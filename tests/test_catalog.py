@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import Connection, delete, func, insert, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 
 from macrotrack.catalog.__main__ import main
 from macrotrack.catalog.importer import ImportResult, import_products
@@ -37,7 +37,9 @@ def dump(path: Path, *rows: dict[str, str]) -> Path:
     return path
 
 
-def test_market_and_audit_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_market_and_audit_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     path = dump(
         tmp_path / "off.csv.gz",
         {},
@@ -66,6 +68,7 @@ def test_market_and_audit_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]
         ({"quantity": "200 мл"}, "volume"),
         ({"serving_size": "100 ml"}, "volume"),
         ({"quantity": ""}, "ambiguous_quantity"),
+        ({"quantity": "0 g"}, "ambiguous_quantity"),
         ({"code": "12345678"}, "invalid_gtin"),
         ({"energy-kcal_100g": ""}, "missing_nutrition"),
         ({"fat_100g": "NaN"}, "invalid_nutrition"),
@@ -143,12 +146,19 @@ def test_import_and_replay(db_connection: Connection, tmp_path: Path) -> None:
     )
     assert product_id is not None
     db_connection.execute(delete(Product).where(Product.id == product_id))
-    assert db_connection.scalar(
-        select(func.count()).select_from(source).where(ProductSource.product_id == product_id)
-    ) == 0
+    assert (
+        db_connection.scalar(
+            select(func.count())
+            .select_from(source)
+            .where(ProductSource.product_id == product_id)
+        )
+        == 0
+    )
 
 
-def test_manual_edits_and_changed_feed(db_connection: Connection, tmp_path: Path) -> None:
+def test_manual_edits_and_changed_feed(
+    db_connection: Connection, tmp_path: Path
+) -> None:
     items = audit(dump(tmp_path / "off.csv", {})).candidates
     item = items[ROW["code"]]
     product_id = db_connection.scalar(
@@ -166,12 +176,24 @@ def test_manual_edits_and_changed_feed(db_connection: Connection, tmp_path: Path
     assert import_products(db_connection, changed, apply=True) == ImportResult(
         1, 0, 1, 0, 0
     )
-    assert db_connection.scalar(
-        select(Product.name).where(Product.id == product_id)
-    ) == "Ручная правка"
+    assert (
+        db_connection.scalar(select(Product.name).where(Product.id == product_id))
+        == "Ручная правка"
+    )
     with pytest.raises(IntegrityError), db_connection.begin_nested():
         db_connection.execute(
             insert(ProductSource).values(
                 product_id=product_id, source="open_food_facts", external_id=ROW["code"]
             )
         )
+
+
+def test_link_failure_rolls_back_products(
+    db_connection: Connection, tmp_path: Path
+) -> None:
+    product = audit(dump(tmp_path / "off.csv", {})).candidates[ROW["code"]]
+    before = db_connection.scalar(select(func.count()).select_from(Product))
+    # A code wider than the provenance column fails after the product INSERT.
+    with pytest.raises(DataError), db_connection.begin_nested():
+        import_products(db_connection, {"1" * 65: product}, apply=True)
+    assert db_connection.scalar(select(func.count()).select_from(Product)) == before

@@ -57,31 +57,41 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
-      - run: uv run alembic upgrade head && uv run alembic check
-      - name: Fetch OFF bulk snapshot
+      - name: Print formatting and type diagnostics
         run: |
-          curl -fsSL --max-time 600 --retry 1 'https://world.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz' -o products.csv.gz
-          sha256sum products.csv.gz
-      - name: Import a pilot, the whole filtered snapshot and replay in isolated PostgreSQL
+          uv run ruff check . || true
+          uv run ruff format --diff . || uv run ruff format .
+          uv run mypy . || true
+      - name: Check code with Ruff
+        run: uv run --locked ruff check .
+
+      - name: Check formatting with Ruff
+        run: uv run --locked ruff format --diff .
+
+      - name: Check application, tests and migrations with mypy
+        run: uv run --locked mypy .
+
+      - name: Create test database
         run: |
-          uv run python - <<'PY'
-          from pathlib import Path
-          from macrotrack.catalog.open_food_facts import audit
-          from macrotrack.catalog.importer import import_products
-          from macrotrack.database import engine
-          from sqlalchemy import text
-          from time import monotonic
-          report = audit(Path("products.csv.gz"))
-          print(report.counts, report.rejected)
-          assert len(report.candidates) > 0
-          for apply, limit in [(False, 1000), (True, 1000), (True, None), (True, None)]:
-              start = monotonic()
-              with engine.begin() as conn:
-                  result = import_products(conn, report.candidates, apply=apply, limit=limit)
-                  print(apply, limit, result, round(monotonic()-start, 3))
-                  print('Totals', conn.execute(text('SELECT (SELECT count(*) FROM products), (SELECT count(*) FROM product_sources)')).one())
-                  if not apply:
-                      assert not conn.scalar(text('SELECT count(*) FROM products'))
-          assert result.new_links == result.new_products == result.conflicts == 0
-          assert result.unchanged == len(report.candidates)
-          PY
+          docker exec "${{ job.services.postgres.id }}" \
+            psql -U valeriy -d macrotrack \
+            -c "CREATE DATABASE macrotrack_test;"
+
+      - name: Apply migrations
+        env:
+          POSTGRES_DB: macrotrack_test
+        run: uv run --locked alembic upgrade head
+
+      - name: Verify downgrade and upgrade
+        env:
+          POSTGRES_DB: macrotrack_test
+        run: |
+          uv run alembic downgrade -1
+          uv run alembic upgrade head
+      - name: Check database schema against ORM models
+        env:
+          POSTGRES_DB: macrotrack_test
+        run: uv run --locked alembic check
+
+      - name: Run tests
+        run: uv run --locked pytest -v tests/

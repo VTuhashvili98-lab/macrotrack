@@ -80,7 +80,8 @@ def _product(row: dict[str, str], counts: Counter[str]) -> ProductCreate | str:
     # mass-labelled packs and exclude conflicting volume-based servings.
     if VOLUME.search(row["quantity"]) or VOLUME.search(row.get("serving_size", "")):
         return "volume"
-    if not MASS.fullmatch(row["quantity"]):
+    quantity = row["quantity"]
+    if not MASS.fullmatch(quantity) or not re.search(r"[1-9]", quantity):
         return "ambiguous_quantity"
     try:
         numbers = [Decimal(v) for v in values]
@@ -89,10 +90,10 @@ def _product(row: dict[str, str], counts: Counter[str]) -> ProductCreate | str:
         kcal, protein, fat, carbs = [
             n.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) for n in numbers
         ]
-        if protein + fat + carbs > 100 or not any(numbers):
+        if protein + fat + carbs > 100 or not (kcal or protein or fat or carbs):
             return "invalid_nutrition"
         estimate = 4 * (protein + carbs) + 9 * fat
-        if abs(estimate - kcal) > max(30, kcal * Decimal("0.25")):
+        if abs(estimate - kcal) > max(Decimal(30), kcal * Decimal("0.25")):
             return "energy_mismatch"
         return ProductCreate(
             name=name,
