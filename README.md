@@ -13,6 +13,11 @@ and timezone-aware daily, weekly, and monthly progress tracking.
 The project also serves as a practical backend development portfolio project, focusing on API design, relational
 databases, database migrations, automated testing, and continuous integration.
 
+## Frontend design
+
+The [mobile-first PWA specification and API audit](docs/ui-ux.md) (in Russian) maps the
+planned screens, user flows, error states and acceptance criteria to the existing FastAPI routes.
+
 ## Catalog data
 
 The [generic food catalog](docs/generic-food-catalog.md) bundles 628 unbranded
@@ -91,13 +96,15 @@ Open Food Facts during a request.
 **Nutrition Goals and Progress**
 
 - Create, retrieve, replace, and delete one daily nutrition goal per user.
-- Atomically create or replace goals using PostgreSQL UPSERT.
+- Serialize goal changes per user and archive prior versions in the same transaction.
 - Calculate daily, weekly, and monthly progress for calories, protein, fat, and carbohydrates.
+- Keep goal history and use the applicable goal for each local day.
 - Support calendar days in named IANA time zones, including daylight saving transitions.
 - Report consumed amounts, remaining amounts, and completion percentages.
 
 **Authentication and Security**
 
+- Refresh-token family management and absolute session expiry.
 - Short-lived JWT access tokens and rotating refresh tokens in HttpOnly cookies.
 - SHA-256 hashes of refresh tokens in PostgreSQL; CSRF protection for authentication requests.
 - Redis-backed per-IP rate limiting for registration, login and refresh.
@@ -126,9 +133,7 @@ Open Food Facts during a request.
 Future meal grouping refers to separate meal events, such as two individual snacks on one day.
 The diary already supports grouping by category.
 
-- Refresh-token family management and absolute session expiry.
 - Optional meal grouping and additional portion units.
-- Historical nutrition goals.
 - Product submission requests with administrator review.
 
 These features are planned and are not part of the current API.
