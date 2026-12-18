@@ -10,6 +10,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Inspect published Open Food Facts export
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - name: Fetch OFF bulk snapshot
         run: |
-          curl -fsSL --retry 2 --max-time 120 --range 0-1048575 https://world.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz | gzip -dc | head -1 | cut -c1-2200
+          curl -fsSL --max-time 600 --retry 1 'https://world.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz' -o products.csv.gz
+          sha256sum products.csv.gz
+      - name: Count eligible items without database access
+        run: |
+          uv run python - <<'PY'
+          from pathlib import Path
+          from macrotrack.catalog.open_food_facts import audit
+          report = audit(Path("products.csv.gz"))
+          print(report.counts)
+          print(report.rejected)
+          PY
