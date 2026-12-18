@@ -6,25 +6,92 @@ on:
 permissions:
   contents: read
 jobs:
-  validate:
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+
+    env:
+      POSTGRES_USER: valeriy
+      POSTGRES_PASSWORD: test_password
+      POSTGRES_DB: macrotrack
+      ADMIN_API_KEY: ci_test_admin_key_not_for_production
+      JWT_SECRET_KEY: ci_test_jwt_secret_key_not_for_production
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: valeriy
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: macrotrack
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U valeriy -d macrotrack"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
-      - run: uv sync --locked
-      - name: Fetch OFF bulk snapshot
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install Python
+        run: uv python install 3.14
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Print formatting and type diagnostics
         run: |
-          curl -fsSL --max-time 600 --retry 1 'https://world.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz' -o products.csv.gz
-          sha256sum products.csv.gz
-      - name: Count eligible items without database access
+          uv run ruff check . || true
+          uv run ruff format --diff . || true
+          uv run mypy . || true
+      - name: Check code with Ruff
+        run: uv run --locked ruff check .
+
+      - name: Check formatting with Ruff
+        run: uv run --locked ruff format --diff .
+
+      - name: Check application, tests and migrations with mypy
+        run: uv run --locked mypy .
+
+      - name: Create test database
         run: |
-          uv run python - <<'PY'
-          from pathlib import Path
-          from macrotrack.catalog.open_food_facts import audit
-          report = audit(Path("products.csv.gz"))
-          print(report.counts)
-          print(report.rejected)
-          PY
+          docker exec "${{ job.services.postgres.id }}" \
+            psql -U valeriy -d macrotrack \
+            -c "CREATE DATABASE macrotrack_test;"
+
+      - name: Apply migrations
+        env:
+          POSTGRES_DB: macrotrack_test
+        run: uv run --locked alembic upgrade head
+
+      - name: Verify downgrade and upgrade
+        env:
+          POSTGRES_DB: macrotrack_test
+        run: |
+          uv run alembic downgrade -1
+          uv run alembic upgrade head
+      - name: Check database schema against ORM models
+        env:
+          POSTGRES_DB: macrotrack_test
+        run: uv run --locked alembic check
+
+      - name: Run tests
+        run: uv run --locked pytest -v tests/
