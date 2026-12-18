@@ -1,0 +1,15 @@
+name: Catalog snapshot validation
+on:
+  push:
+    branches: [feature/open-food-facts-audit]
+    paths: [.github/workflows/off-validation.yml]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Inspect published Open Food Facts export
+        run: |
+          curl -fsSL --retry 2 --max-time 120 --range 0-1048575 https://world.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz | gzip -dc | head -1 | cut -c1-2200
