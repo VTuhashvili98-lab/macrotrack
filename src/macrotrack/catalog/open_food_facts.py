@@ -3,12 +3,12 @@
 import gzip
 import re
 from collections import Counter
-from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from macrotrack.catalog.audit import Audit
 from macrotrack.schemas.product import ProductCreate
 
 NUTRIENTS = ("energy-kcal_100g", "proteins_100g", "fat_100g", "carbohydrates_100g")
@@ -25,13 +25,6 @@ MASS = re.compile(r"\d+(?:[.,]\d+)?\s*(?:kg|g|кг|гр?\.?)", re.I)
 VOLUME = re.compile(r"\d\s*(?:ml|cl|l|мл|л)\b", re.I)
 CYRILLIC = re.compile("[А-Яа-яЁё]")
 GTIN = re.compile(r"(?:[0-9]{8}|[0-9]{12,14})")
-
-
-@dataclass
-class Audit:
-    counts: Counter[str] = field(default_factory=Counter)
-    rejected: Counter[str] = field(default_factory=Counter)
-    candidates: dict[str, ProductCreate] = field(default_factory=dict)
 
 
 def valid_gtin(code: str) -> bool:
