@@ -13,6 +13,13 @@ and timezone-aware daily, weekly, and monthly progress tracking.
 The project also serves as a practical backend development portfolio project, focusing on API design, relational
 databases, database migrations, automated testing, and continuous integration.
 
+## Catalog data
+
+See [Open Food Facts audit and import](docs/open-food-facts.md) for the optional
+bulk catalog tool. The default command works offline without a database.
+Applying a snapshot is a separate operator action. The API never contacts
+Open Food Facts during a request.
+
 ## Tech Stack
 
 | Technology     | Purpose                                       |
