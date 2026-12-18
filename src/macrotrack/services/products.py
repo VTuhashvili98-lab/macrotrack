@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from macrotrack.schemas.product import (
     ProductUpdate,
     normalize_product_text,
 )
+from macrotrack.services.product_search import search_products
 
 
 class DuplicateProductError(Exception):
@@ -73,13 +74,7 @@ def list_products(
             raise InvalidProductSearchError(str(exc)) from exc
         if not isinstance(normalized, str) or not normalized or len(search) > 200:
             raise InvalidProductSearchError("Invalid product search")
-        search = normalized
-        statement = statement.where(
-            or_(
-                Product.name.icontains(search, autoescape=True),
-                Product.brand.icontains(search, autoescape=True),
-            )
-        )
+        statement = search_products(statement, normalized)
     statement = (
         statement.order_by(func.lower(Product.name), Product.id)
         .limit(limit)

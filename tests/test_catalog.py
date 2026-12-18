@@ -197,3 +197,16 @@ def test_link_failure_rolls_back_products(
     with pytest.raises(DataError), db_connection.begin_nested():
         import_products(db_connection, {"1" * 65: product}, apply=True)
     assert db_connection.scalar(select(func.count()).select_from(Product)) == before
+
+
+def test_off_quoted_labels(tmp_path: Path) -> None:
+    path = dump(
+        tmp_path / "off.csv",
+        {
+            "product_name": "Крекер &quot;Кокос&quot;",
+            "brands": "ООО &quot;Фабрика&quot;",
+        },
+    )
+    item = audit(path).candidates[ROW["code"]]
+    assert item.name == 'Крекер "Кокос"'
+    assert item.brand == 'ООО "Фабрика"'

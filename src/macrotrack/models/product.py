@@ -1,9 +1,16 @@
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Index, Numeric, String, func
+from sqlalchemy import CheckConstraint, Index, Numeric, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from macrotrack.models.base import Base
+
+# Keep the casts explicit so this expression matches PostgreSQL reflection.
+SEARCH_DOCUMENT = (
+    "to_tsvector('simple'::regconfig, regexp_replace(translate("
+    "lower((name::text || ' '::text) || COALESCE(brand, ''::character varying)::text), "
+    "'ё'::text, 'е'::text), '[^[:alnum:]]+'::text, ' '::text, 'g'::text))"
+)
 
 
 class Product(Base):
@@ -20,6 +27,7 @@ class Product(Base):
     carbs: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False)
 
     __table_args__ = (
+        Index("ix_products_search", text(SEARCH_DOCUMENT), postgresql_using="gin"),
         Index(
             "uq_products_identity",
             func.lower(name),

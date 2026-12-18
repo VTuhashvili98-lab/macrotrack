@@ -6,6 +6,9 @@ dependency and per-product HTTP calls. Download the food file once per snapshot
 (about 1.6 GB compressed in December 2026). Keep it in the ignored
 `catalog-data/` folder. The application does not download data on startup.
 
+The importer decodes `&quot;` in product names and brands. See the
+[search migration](catalog-search.md) for existing records and rollback limits.
+
 ## Local operation
 
 Run from the repository root. Use the same file for preview and apply.
