@@ -1,4 +1,4 @@
-"""Audit a local dump by default. Only --apply can change the catalog."""
+"""Audit an OFF dump or the bundled USDA catalog by default. Only --apply can change the catalog."""
 
 import argparse
 import json
@@ -8,14 +8,23 @@ from pathlib import Path
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from macrotrack.catalog.importer import import_products
+from macrotrack.catalog import usda
+from macrotrack.catalog.importer import CatalogSource, import_products
 from macrotrack.catalog.open_food_facts import audit
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("file", type=Path, help="OFF tab-separated .csv or .csv.gz")
-    parser.add_argument("--country", default="ru", help="ru or an OFF tag (en:russia)")
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument(
+        "--usda",
+        action="store_true",
+        help="Bundled Russian-language USDA SR Legacy selection",
+    )
+    inputs.add_argument(
+        "file", nargs="?", type=Path, help="OFF tab-separated .csv or .csv.gz"
+    )
+    parser.add_argument("--country", help="ru or an OFF tag (en:russia)")
     parser.add_argument("--limit", type=int, help="Maximum eligible codes to compare")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Preview against the DB")
@@ -23,14 +32,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.limit is not None and (args.limit < 1 or not (args.apply or args.dry_run)):
         parser.error("--limit requires a positive integer and --dry-run or --apply")
+    if args.usda and args.country is not None:
+        parser.error("--country only applies to OFF dumps")
     try:
-        report = audit(args.file, args.country)
+        source: CatalogSource = "usda_sr_legacy" if args.usda else "open_food_facts"
+        country = args.country if args.country is not None else "ru"
+        report = usda.audit() if args.usda else audit(args.file, country)
         output: dict[str, object] = {
-            "country": args.country,
+            "source": source,
             "counts": report.counts,
             "rejected": report.rejected,
             "mode": "audit",
         }
+        if not args.usda:
+            output["country"] = country
         if args.apply or args.dry_run:
             from macrotrack.database import engine
 
@@ -38,7 +53,11 @@ def main(argv: list[str] | None = None) -> int:
             output["database"] = engine.url.database
             with engine.begin() as connection:
                 result = import_products(
-                    connection, report.candidates, apply=args.apply, limit=args.limit
+                    connection,
+                    report.candidates,
+                    source=source,
+                    apply=args.apply,
+                    limit=args.limit,
                 )
             output["import"] = asdict(result)
     except (ValueError, OSError, EOFError) as exc:

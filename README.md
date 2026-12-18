@@ -15,6 +15,10 @@ databases, database migrations, automated testing, and continuous integration.
 
 ## Catalog data
 
+The [generic food catalog](docs/generic-food-catalog.md) bundles 600 unbranded
+foods with Russian names and USDA SR Legacy nutrition per 100 g. Run
+`uv run python -m macrotrack.catalog --usda --dry-run` to preview it.
+
 See [Open Food Facts audit and import](docs/open-food-facts.md) for the optional
 bulk catalog tool. The default command works offline without a database.
 Applying a snapshot is a separate operator action. The API never contacts
